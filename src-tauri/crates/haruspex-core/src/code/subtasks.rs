@@ -33,6 +33,7 @@ use crate::inference::BackendDescriptor;
 use crate::settings::{get_section_value, section_for_app_key};
 use crate::sync_util::LockExt;
 use crate::tools::delegates::RECALL_ID_SLOT;
+use crate::tools::native::skill_copy::COPY_SKILL_FILES_TOOL;
 use crate::tools::native::todo::TODO_WRITE;
 use crate::tools::{
     ApprovalDecision, ApprovalRequest, HeadlessInteractionDelegate, InteractionDelegate,
@@ -540,6 +541,7 @@ pub async fn run_subtask_child(
             "fs_write_text",
             "fs_edit_text",
             "fs_delete",
+            COPY_SKILL_FILES_TOOL,
             "delegate",
             "delegate_3d",
             "draw_texture",

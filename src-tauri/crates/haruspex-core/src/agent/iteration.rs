@@ -24,6 +24,7 @@ use crate::agent::types::{
 use crate::events::CoreEvent;
 use crate::text_util::truncate_with_note;
 use crate::tools::native::feedback::{with_trace, FEEDBACK_TOOL};
+use crate::tools::native::skill_copy::{files_of, COPY_SKILL_FILES_TOOL};
 use crate::tools::native::todo::TODO_WRITE;
 use crate::tools::{ToolExecContext, ToolOutput, ToolRegistry};
 
@@ -371,6 +372,10 @@ pub fn format_tool_step_label(tool_name: &str, args: &serde_json::Map<String, Va
                 .take(120)
                 .collect()
         }),
+        COPY_SKILL_FILES_TOOL => {
+            let files = files_of(&Value::Object(args.clone())).join(", ");
+            (!files.is_empty()).then(|| files.chars().take(160).collect())
+        }
         "load_tools" => pick("family").or_else(|| pick("name")),
         "recall_result" => pick("id").or_else(|| pick("call_id")),
         TODO_WRITE => crate::tools::native::todo::progress(args),
@@ -842,6 +847,15 @@ mod writable_tests {
             Some("You may write only: assets/crate.js, assets/crate.anim.js, assets/crate.glb. Write src/main.js's content into one of those instead.")
         );
         assert!(writable_refusal("fs_write_text", &write("/etc/x"), &allowed, "/p").is_some());
+        // Every file of a skill that is copied counts.
+        let copy = |files: &[&str]| json!({ "skill": "s", "files": files, "to": "assets" });
+        for (files, refused) in [
+            (vec!["x/crate.js"], false),
+            (vec!["crate.js", "b.js"], true),
+        ] {
+            let why = writable_refusal(COPY_SKILL_FILES_TOOL, &copy(&files), &allowed, "/p");
+            assert_eq!(why.is_some(), refused, "{files:?}: {why:?}");
+        }
         // check_3d writes its `out`.
         assert_eq!(
             writable_refusal(

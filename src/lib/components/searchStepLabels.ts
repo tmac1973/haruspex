@@ -42,6 +42,7 @@ const STEP_LABEL_PREFIX: Record<string, string> = {
 	check_3d: 'Checking 3D',
 	draw_texture: 'Drawing texture',
 	make_asset: 'Making',
+	copy_skill_files: 'Copying from a skill',
 	deploy_push: 'Pushing to the preview',
 	todo_write: 'To-do list'
 };
@@ -85,6 +86,7 @@ const SPOKEN: Record<string, string> = {
 	check_3d: 'checking a 3D model',
 	draw_texture: 'drawing a texture',
 	make_asset: 'making an asset',
+	copy_skill_files: 'copying files from a skill',
 	deploy_push: 'pushing to the preview',
 	todo_write: 'updating its to-do list',
 	// Not above, but the ones that take long.

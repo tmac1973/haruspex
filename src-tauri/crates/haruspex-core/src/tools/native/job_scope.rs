@@ -18,6 +18,7 @@ use crate::tools::native::boundary::check_boundary;
 use crate::tools::native::interaction::{
     background_started, format_outcome, run_without_host, setting, DEFAULT_COMMAND_TIMEOUT_SECS,
 };
+use crate::tools::native::skill_copy::{files_of, COPY_SKILL_FILES_TOOL};
 use crate::tools::registry::{CommandHost, CommandSandbox, ToolExecContext};
 
 /// A command a job turn refused because it reached outside the project.
@@ -432,6 +433,15 @@ impl JobTurnScope {
                 self.write_refusal(path, scratch.as_deref())
                     .map(ToolOutput::err)
             }
+            COPY_SKILL_FILES_TOOL => {
+                let scratch = host
+                    .as_ref()
+                    .and_then(|host| host.protected_targets().scratch_root);
+                files_of(args)
+                    .iter()
+                    .find_map(|path| self.write_refusal(path, scratch.as_deref()))
+                    .map(ToolOutput::err)
+            }
             "run_command" => Some(self.run_command(args, ctx, host, deploy).await),
             _ => None,
         }
@@ -523,6 +533,23 @@ mod tests {
             JobTurnScope::default().write_refusal("anywhere", None),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn a_skills_files_are_copied_only_inside_the_root() {
+        let scope = JobTurnScope {
+            write_root: Some("plan/x/".into()),
+            ..JobTurnScope::default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = crate::tools::native::fs::tests::ctx_for(dir.path());
+        for (to, refused) in [("plan/x", false), ("plan", true), (".", true)] {
+            let args = serde_json::json!({ "skill": "s", "files": ["a.js"], "to": to });
+            let out = scope
+                .intercept(COPY_SKILL_FILES_TOOL, &args, &ctx, None, None)
+                .await;
+            assert_eq!(out.is_some_and(|o| o.is_error), refused, "{to}");
+        }
     }
 
     #[test]

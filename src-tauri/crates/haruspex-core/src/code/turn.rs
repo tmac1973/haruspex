@@ -30,6 +30,7 @@ use crate::tools::deploy::DeployCaller;
 use crate::tools::mcp::access::{code_session_servers, turn_mcp_tools, McpTurnScope};
 use crate::tools::native::draw_texture::{DRAW_TEXTURE_PROMPT, DRAW_TEXTURE_TOOL};
 use crate::tools::native::make_asset::{MAKE_ASSET_PROMPT, MAKE_ASSET_TOOL};
+use crate::tools::native::skill_copy::COPY_SKILL_FILES_TOOL;
 use crate::tools::native::todo::{TODO_WRITE, TODO_WRITE_PROMPT};
 use crate::tools::{
     ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolModeProfile,
@@ -739,6 +740,7 @@ impl CodeTurnService {
                 "fs_delete",
                 DRAW_TEXTURE_TOOL,
                 MAKE_ASSET_TOOL,
+                COPY_SKILL_FILES_TOOL,
             ] {
                 denied_tools.insert(t.to_string());
             }

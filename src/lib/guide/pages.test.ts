@@ -48,6 +48,7 @@ const PAGES = [
 	'speech-replacement',
 	'skills',
 	'write-skills',
+	'graphics-skill',
 	'media-skills',
 	'video-skills',
 	'jobs',

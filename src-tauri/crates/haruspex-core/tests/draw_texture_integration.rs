@@ -98,6 +98,7 @@ struct Ran {
     offered: bool,
     offered_asset: bool,
     offered_todo: bool,
+    offered_skill_copy: bool,
     /// The names of the files in `tiles/` afterwards.
     drew: Vec<String>,
 }
@@ -221,6 +222,7 @@ async fn run(tab: Tab, switch: Option<bool>) -> Ran {
         offered: offers("draw_texture"),
         offered_asset: offers("make_asset"),
         offered_todo: offers("todo_write"),
+        offered_skill_copy: offers("copy_skill_files"),
         drew,
     }
 }
@@ -256,6 +258,8 @@ async fn a_read_only_session_is_not_offered_it() {
     let ran = run(Tab::Code(None, true), None).await;
     assert!(!ran.offered && !ran.prompt.contains(LINE) && ran.drew.is_empty());
     assert!(!ran.offered_asset && !ran.prompt.contains(ASSET_LINE));
+    assert!(!ran.offered_skill_copy);
+    assert!(run(Tab::Code(None, false), None).await.offered_skill_copy);
     // The to-do list writes no file.
     assert!(ran.offered_todo && ran.prompt.contains(TODO_LINE));
 }
@@ -264,9 +268,11 @@ async fn a_read_only_session_is_not_offered_it() {
 async fn the_shell_has_it_with_full_access_whatever_codes_switch_says() {
     let full = run(Tab::Shell(true), Some(false)).await;
     assert!(full.offered && full.offered_asset && !full.offered_todo);
+    assert!(full.offered_skill_copy);
     assert_eq!(full.drew, ["gravel.png", "gravel_1.png"]);
     let read_only = run(Tab::Shell(false), None).await;
     assert!(!read_only.offered && !read_only.offered_asset && read_only.drew.is_empty());
+    assert!(!read_only.offered_skill_copy);
 }
 
 #[tokio::test]

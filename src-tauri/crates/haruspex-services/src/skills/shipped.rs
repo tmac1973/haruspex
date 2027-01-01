@@ -356,6 +356,7 @@ mod tests {
             "clean-up-talk",
             "make-sequence",
             "watch-github-issues",
+            "graphics-techniques",
         ] {
             assert!(skills.contains_key(name), "{name} isn't shipped");
         }

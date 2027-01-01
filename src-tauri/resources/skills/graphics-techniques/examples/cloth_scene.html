@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Cloth</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #000; }
+</style>
+<!-- Point this at your copy of three.js (r188 or newer). -->
+<script type="importmap">
+  { "imports": { "three": "./node_modules/three/build/three.module.js" } }
+</script>
+<script type="module">
+  // A complete cloth scene. Needs cloth.js beside it.
+  import * as THREE from 'three';
+  import { Cloth } from './cloth.js';
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.shadowMap.enabled = true;
+  document.body.append(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x9db4c8);
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
+  camera.position.set(0.5, 2.2, 7.5);
+  camera.lookAt(0, 1.5, 0);
+
+  const sun = new THREE.DirectionalLight(0xfff2e0, 3);
+  sun.position.set(4, 7, 5);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.normalBias = 0.02; // or the cloth gets stripes
+  Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6 });
+  scene.add(sun, new THREE.HemisphereLight(0xcfe2ff, 0x665544, 1.2));
+
+  const solid = (geometry, color, x, y, z) => {
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, roughness: 0.8 }));
+    mesh.position.set(x, y, z);
+    mesh.castShadow = mesh.receiveShadow = true;
+    scene.add(mesh);
+    return mesh;
+  };
+  solid(new THREE.PlaneGeometry(60, 60).rotateX(-Math.PI / 2), 0x737f6b, 0, 0, 0);
+
+  // A flag: pinned along its left edge.
+  solid(new THREE.CylinderGeometry(0.04, 0.04, 3.4), 0x999a9e, -3.04, 1.7, 0);
+  const flag = new Cloth({ width: 2.4, height: 1.6, cols: 60, rows: 40, material: new THREE.MeshStandardMaterial({ color: 0xb3262a, roughness: 0.9 }) });
+  flag.place((u, v) => new THREE.Vector3(-3 + u * 2.4, 3.3 - v * 1.6, 0));
+  for (let row = 0; row < flag.rows; row++) flag.pin(row * flag.cols);
+  scene.add(flag.mesh);
+
+  // A sheet that falls on a ball. To hang a cloth from its top edge instead, pin
+  // particles 0, 4, 8 and so on up to cols, and let `place` go down with v.
+  const ball = solid(new THREE.SphereGeometry(0.49, 48, 24), 0xd9b24c, 1.6, 0.8, 0); // drawn a little smaller than the sphere below
+  const sheet = new Cloth({ width: 2, height: 2, cols: 48, rows: 48, selfCollision: true, material: new THREE.MeshStandardMaterial({ color: 0x2f5f9f, roughness: 0.9 }) });
+  sheet.place((u, v) => new THREE.Vector3(1.6 + (u - 0.5) * 2, 2, (v - 0.5) * 2));
+  scene.add(sheet.mesh);
+
+  function resize() {
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  const timer = new THREE.Timer(), wind = new THREE.Vector3();
+  renderer.setAnimationLoop((now) => {
+    timer.update(now);
+    const t = timer.getElapsed(), delta = timer.getDelta();
+    wind.set(9, 0, 2).multiplyScalar(1 + 0.35 * Math.sin(t * 1.3) + 0.2 * Math.sin(t * 3.1)); // gusts
+    flag.update(delta, { wind });
+    sheet.update(delta, { spheres: [{ center: ball.position, radius: 0.5 }], floor: 0 });
+    renderer.render(scene, camera);
+  });
+</script>

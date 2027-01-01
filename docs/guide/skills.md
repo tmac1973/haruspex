@@ -48,7 +48,7 @@ Ask, for example, "save what we just did as a skill called deploy-check", or ask
 
 ## Skills that ship with Haruspex
 
-`init`, `code-audit`, `guided-planning`, `watch-github-issues`, the planning skills and the media skills (see the `media-skills` page) are copied into your skills folder on first run, labelled **Shipped with Haruspex**. Edit, delete or replace them with your own. An update replaces only unedited ones. An edited one gets **Restore** to put it back. A deleted one stays deleted until you click **Restore deleted shipped skills**.
+`init`, `code-audit`, `guided-planning`, `watch-github-issues`, `graphics-techniques` (see `graphics-skill`), the planning skills and the media skills (see `media-skills`) are copied into your skills folder on first run, labelled **Shipped with Haruspex**. Edit, delete or replace them with your own. An update replaces only unedited ones. An edited one gets **Restore** to put it back. A deleted one stays deleted until you click **Restore deleted shipped skills**.
 
 ## Repo instructions (AGENTS.md)
 
@@ -60,7 +60,7 @@ Settings → Skills → Repos keeps the answers: switch a repo between Use and I
 
 ## Draft an AGENTS.md with /init
 
-In the Code tab or with Full access, `/init` reads the repo's manifests, CI, README and agent files and drafts a short `AGENTS.md`: the real build, test and lint commands, conventions and gotchas. It opens for review before saving, and changes an existing file rather than rewriting it. Outside a repo it saves in your current folder. In a Read-only Shell, `/init` only adds a note saying where it works.
+In the Code tab or with Full access, `/init` reads the repo's manifests, CI, README and agent files and drafts a short `AGENTS.md`: the real build, test and lint commands, conventions and gotchas. It opens for review before saving, and changes an existing file rather than rewriting it. Outside a repo it saves in your current folder. A Read-only Shell only says where it works.
 
 ## Audit or plan a project
 

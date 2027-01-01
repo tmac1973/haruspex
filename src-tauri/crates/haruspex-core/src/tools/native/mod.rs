@@ -18,6 +18,7 @@ pub mod memory;
 pub mod notebooks;
 pub mod python;
 pub mod python_proxy;
+pub mod skill_copy;
 pub mod skills;
 pub mod todo;
 pub mod web;
@@ -112,6 +113,7 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(memory::RememberThisTool::new(memory_embedder)));
     reg.register_native(Arc::new(skills::LoadSkillTool::new()));
     reg.register_native(Arc::new(skills::ReadSkillFileTool::new()));
+    reg.register_native(Arc::new(skill_copy::CopySkillFilesTool));
     reg.register_native(Arc::new(skills::CreateSkillTool::new()));
     reg.register_native(Arc::new(skills::UpdateSkillTool::new()));
     reg.register_native(Arc::new(skills::WriteAgentsMdTool));

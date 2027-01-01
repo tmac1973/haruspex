@@ -27,6 +27,7 @@ use crate::shell::terminal_note::{
 };
 use crate::sync_util::LockExt;
 use crate::tools::mcp::access::{turn_mcp_tools, McpTurnScope};
+use crate::tools::native::skill_copy::COPY_SKILL_FILES_TOOL;
 use crate::tools::{
     ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolDefinition,
     ToolModeProfile,
@@ -172,6 +173,7 @@ pub fn shell_allowed_tools(full_access: bool, nested_session: bool) -> HashSet<S
             allow.insert("write_agents_md".into());
             allow.insert("draw_texture".into());
             allow.insert("make_asset".into());
+            allow.insert(COPY_SKILL_FILES_TOOL.into());
         }
     }
     allow
@@ -460,14 +462,17 @@ mod tests {
         let ro = shell_allowed_tools(false, false);
         assert!(!ro.contains("run_command"));
         assert!(!ro.contains("fs_write_text"));
+        assert!(!ro.contains(COPY_SKILL_FILES_TOOL));
 
         let full = shell_allowed_tools(true, false);
         assert!(full.contains("run_command"));
         assert!(full.contains("fs_write_text"));
+        assert!(full.contains(COPY_SKILL_FILES_TOOL));
 
         let nested = shell_allowed_tools(true, true);
         assert!(nested.contains("run_command"));
         assert!(!nested.contains("fs_write_text"));
         assert!(!nested.contains("fs_edit_text"));
+        assert!(!nested.contains(COPY_SKILL_FILES_TOOL));
     }
 }

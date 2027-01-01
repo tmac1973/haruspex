@@ -394,6 +394,25 @@ The agent writes `assets/props/mana_potion.js` and checks it with `check_3d`, wh
 
 Read more: helpers, 3d-helper, viewers
 
+## Build a sea with a boat on it
+
+Ask for water, fog or cloth in a 3D scene, and the agent starts from code that ships with Haruspex instead of writing the hard part from memory. It works for three.js, plain WebGL2 and Godot 4.
+
+Tab: Code
+Required settings: None
+
+Prompt:
+
+> /graphics-techniques A stormy sea at sunset in three.js, seen from the top of a cliff, with a small boat riding the waves.
+
+Example output:
+
+The agent copies the skill's ocean and its sample scene into the project, runs it, then changes it: a wind of 20 m/s, the sun just above the horizon, a cliff under the camera, and a boat that rises and tilts with the water. It ends with the settings that change the look most: `windSpeed` for the height of the waves, `foamAmount` for the white caps, and the sun's height for the colour.
+
+<!-- media: the finished sea, from the cliff, with the boat on a wave -->
+
+Read more: graphics-skill, skills
+
 ## Hand a 3D character to a stronger model
 
 Keep a local model as the session's model and let a frontier model on OpenRouter do just the 3D work. The agent writes the brief, the delegate builds and checks the asset until it is clean, and the card shows its steps, render sheets and cost.

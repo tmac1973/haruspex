@@ -38,7 +38,7 @@ export function renderSkillContent(doc: SkillDoc): string {
 		lines.push(
 			'',
 			`Skill directory: ${doc.dir}`,
-			'Paths in this skill are relative to that directory. Read its files with read_skill_file.'
+			'Paths in this skill are relative to that directory. Read its files with read_skill_file, or put them into the project with copy_skill_files.'
 		);
 	}
 	if (doc.compatibility) lines.push(`Requirements: ${doc.compatibility}`);

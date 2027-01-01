@@ -194,7 +194,7 @@ impl NativeTool for FsMoveTool {
 }
 
 /// Why `tool` can't run in this turn, or `None`.
-fn tidy_refusal(tool: &str, ctx: &ToolExecContext) -> Option<String> {
+pub(super) fn tidy_refusal(tool: &str, ctx: &ToolExecContext) -> Option<String> {
     if ctx.read_only {
         return Some(format!(
             "This session is read-only; {tool} can't change files."
