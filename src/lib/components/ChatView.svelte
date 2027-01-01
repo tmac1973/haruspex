@@ -20,6 +20,7 @@
 	import { isTaskNotice, taskNoticeTitle } from '#lib/tasks/noticeText.ts';
 	import { localChatSource } from '#lib/stores/chat.svelte.ts';
 	import type { ChatSource } from '#lib/chat/source.ts';
+	import { chatComposer as composer } from '#lib/chat/composer.svelte.ts';
 	import { peerColor } from '#lib/peers/color.ts';
 	import type { SteeringMessage } from '#lib/agent/turnTypes.ts';
 	import SlashMenu from '#lib/components/SlashMenu.svelte';
@@ -44,14 +45,8 @@
 	import AudioChip from '#lib/components/AudioChip.svelte';
 	import { serverLog, worthReporting } from '#lib/reportLogs.ts';
 	import { createCopyAction } from '#lib/utils/clipboard.svelte.ts';
-	import { createPendingImages } from '#lib/utils/pendingImages.svelte.ts';
-	import { createPendingAudio, type PendingAudioList } from '#lib/utils/pendingAudio.svelte.ts';
 	import { createStreamThrottle } from '#lib/utils/streamThrottle.svelte.ts';
-	import {
-		splitAttachedAudio,
-		withAttachedAudio,
-		type AttachedAudio
-	} from '#lib/audio/attached.ts';
+	import { splitAttachedAudio, withAttachedAudio } from '#lib/audio/attached.ts';
 	import { openShellFromChat } from '#lib/shell/fromChat.ts';
 	import { conversationHtml, conversationMarkdown } from '#lib/share/conversation.ts';
 	import { canEmail, emailMarkdown } from '#lib/share/email.ts';
@@ -63,28 +58,10 @@
 	let { source = localChatSource }: { source?: ChatSource } = $props();
 	const can = $derived(source.capabilities);
 
-	let inputText = $state('');
-	/**
-	 * The message Edit put back in the box: sending cuts the conversation
-	 * there first. What the box held before comes back on Cancel.
-	 */
-	let editing = $state<{
-		index: number;
-		before: { text: string; images: string[]; audio: AttachedAudio[] };
-	} | null>(null);
+	const editing = $derived(composer.editing);
 	const follow = new BottomFollower();
-	// Images the user has attached (drag-drop / paste) for the next message.
-	const pendingImages = createPendingImages();
-	// Audio for the next message, already in the audio cache. A message names it
-	// by its place in one computer's cache, so each computer has its own list:
-	// what was attached here doesn't follow the user into another's chat.
-	const audioLists: Record<string, PendingAudioList> = {};
-	const pendingAudio = $derived(audioListFor(source.peer?.id ?? 'here'));
-	function audioListFor(computer: string): PendingAudioList {
-		return (audioLists[computer] ??= createPendingAudio(() => ({
-			conversationId: activeConversation?.id
-		})));
-	}
+	const pendingImages = composer.images;
+	const pendingAudio = $derived(composer.audioFor(source.peer?.id));
 
 	function attachAudio(paths: string[]) {
 		if (source.peer) {
@@ -126,7 +103,7 @@
 		}
 		history.reset();
 		if (slash.kind === 'handled') {
-			inputText = '';
+			composer.text = '';
 			return;
 		}
 		if (editing) {
@@ -134,19 +111,19 @@
 				showToast(`Couldn't edit that message. ${NOT_CUT}`, { kind: 'error' });
 				return;
 			}
-			editing = null;
+			composer.editing = null;
 		}
 		// Clear optimistically so the composer empties the moment the send is
 		// accepted. When the store rejects the send without consuming it (the
 		// backend is down — it resolves `false` synchronously, before running
 		// the turn), the restore below puts the text back untouched.
-		inputText = '';
+		composer.text = '';
 		pendingImages.clear();
 		audioList.clear();
 		follow.resume();
 		const accepted = await source.sendMessage(withAttachedAudio(text, audio), images, slash.skill);
 		if (!accepted) {
-			inputText = text;
+			composer.text = text;
 			pendingImages.set(images);
 			audioList.set(audio);
 		}
@@ -194,14 +171,14 @@
 	]);
 
 	// A chat started from Home (Ask about this) opens with its text in the
-	// box, unsent and focused.
+	// box, unsent and focused, after anything typed before.
 	$effect(() => {
 		const id = activeConversation?.id;
 		if (!source.hasDraft(id)) return;
 		untrack(() => {
 			const text = source.takeDraft(id!);
 			if (text === null) return;
-			inputText = text;
+			composer.text = [composer.text.trimEnd(), text].filter(Boolean).join('\n\n');
 			void tick().then(() => inputEl?.focus());
 		});
 	});
@@ -212,7 +189,7 @@
 		if (run.returnedText.length === 0 && run.returnedImages.length === 0) return;
 		untrack(() => {
 			const back = run.takeReturned();
-			inputText = [...back.text, inputText].filter((t) => t.trim()).join('\n\n');
+			composer.text = [...back.text, composer.text].filter((t) => t.trim()).join('\n\n');
 			if (back.images.length) pendingImages.prepend(back.images);
 		});
 	});
@@ -238,17 +215,17 @@
 	);
 
 	async function handleSend() {
-		await doSend(inputText);
+		await doSend(composer.text);
 	}
 
 	/** Constant listening dictates here; a running turn queues the send as steering. */
 	const dictation: DictationTarget = {
-		getText: () => inputText,
+		getText: () => composer.text,
 		setText: (t) => {
-			inputText = t;
+			composer.text = t;
 		},
 		send: async () => {
-			await doSend(inputText);
+			await doSend(composer.text);
 			return true;
 		}
 	};
@@ -270,9 +247,10 @@
 
 	const activeId = $derived(activeConversation?.id);
 	$effect(() => {
-		void activeId;
+		const id = activeId;
 		untrack(() => {
-			editing = null;
+			// Coming back from another tab, the edit is still this chat's.
+			if (composer.editing?.conversationId !== id) composer.editing = null;
 			follow.resume();
 		});
 	});
@@ -285,15 +263,15 @@
 	/** Edit: the message goes back in the box; sending it cuts the chat there. */
 	function startEdit(index: number) {
 		const msg = activeConversation?.messages[index];
-		if (!msg) return;
+		if (!activeConversation || !msg) return;
 		const before = editing?.before ?? {
-			text: inputText,
+			text: composer.text,
 			images: pendingImages.urls,
 			audio: pendingAudio.audio
 		};
 		const { text, audio } = splitAttachedAudio(typedText(messageText(msg.content)));
-		editing = { index, before };
-		inputText = text;
+		composer.editing = { conversationId: activeConversation.id, index, before };
+		composer.text = text;
 		pendingImages.set(imagesOf(msg));
 		pendingAudio.set(audio);
 		void tick().then(() => inputEl?.focus());
@@ -302,8 +280,8 @@
 	function cancelEdit() {
 		if (!editing) return;
 		const { text, images, audio } = editing.before;
-		editing = null;
-		inputText = text;
+		composer.editing = null;
+		composer.text = text;
 		pendingImages.set(images);
 		pendingAudio.set(audio);
 	}
@@ -320,7 +298,7 @@
 		if (slashMenu?.handleKey(e)) return;
 		if (
 			recallInto(history, e, inputEl, (text) => {
-				inputText = text;
+				composer.text = text;
 				slashMenu?.dismiss(text);
 			})
 		)
@@ -792,14 +770,14 @@
 				{#if !source.peer}
 					<SlashMenu
 						bind:this={slashMenu}
-						text={inputText}
+						text={composer.text}
 						projectRoot={slashHost.projectRoot}
-						onPick={(t) => (inputText = t)}
+						onPick={(t) => (composer.text = t)}
 					/>
 				{/if}
 				<textarea
 					bind:this={inputEl}
-					bind:value={inputText}
+					bind:value={composer.text}
 					onkeydown={handleKeydown}
 					onpaste={pendingImages.onPaste}
 					placeholder={source.activeRun?.checkpoint
@@ -975,7 +953,9 @@
 				<button
 					class="send-btn"
 					onclick={handleSend}
-					disabled={!inputText.trim() && pendingImages.length === 0 && pendingAudio.length === 0}
+					disabled={!composer.text.trim() &&
+						pendingImages.length === 0 &&
+						pendingAudio.length === 0}
 					title={isGenerating || isCompacting
 						? 'Sends to the running turn, which reads it at its next step'
 						: undefined}

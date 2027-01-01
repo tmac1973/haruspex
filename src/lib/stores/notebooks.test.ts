@@ -734,6 +734,47 @@ describe('changes from elsewhere', () => {
 		expect(heard).toEqual(['a']);
 	});
 
+	it('a notebook core made shows in the list, and its cards in the open one', async () => {
+		const bridge = await import('#lib/stores/coreEventBridge.svelte.ts');
+		addNotebook(summary('a'), [card('c1')]);
+		await store.openNotebook('a');
+		await vi.waitFor(() => expect(store.isNotebookListLoaded()).toBe(true));
+		const stop = store.watchCoreNotebookChanges();
+
+		addNotebook(summary('b'));
+		const changed = (notebook_id: string, card_ids: string[]) =>
+			bridge.__emitCoreEventForTest({ type: 'notebookChanged', notebook_id, card_ids });
+		changed('b', []);
+		await vi.waitFor(() => expect(store.getNotebookList().map((n) => n.id)).toEqual(['a', 'b']));
+
+		notebooks.a.cards.push(card('c2'));
+		changed('a', ['c2']);
+		await vi.waitFor(() =>
+			expect(store.getOpenNotebook()?.cards.map((c) => c.id)).toEqual(['c1', 'c2'])
+		);
+
+		stop();
+		const reads = sent('notebook_list').length;
+		changed('a', []);
+		expect(sent('notebook_list')).toHaveLength(reads);
+	});
+
+	it('changes made while the connection was down show once it is back', async () => {
+		const bridge = await import('#lib/stores/coreEventBridge.svelte.ts');
+		const stop = store.watchCoreNotebookChanges();
+		const resync = () =>
+			bridge.__emitCoreEventForTest({ type: 'resyncRequired', last_seq: 9 } as never);
+		// Nothing was read yet, so there is nothing to bring up to date.
+		resync();
+		expect(sent('notebook_list')).toEqual([]);
+
+		await store.loadNotebookList();
+		addNotebook(summary('b'));
+		resync();
+		await vi.waitFor(() => expect(store.getNotebookList().map((n) => n.id)).toEqual(['b']));
+		stop();
+	});
+
 	it('the main window applies changes other windows pass on', async () => {
 		const heard: string[] = [];
 		store.onNotebookChanged((id) => heard.push(id));

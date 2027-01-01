@@ -20,7 +20,10 @@ import type {
 } from '#lib/notebooks/api.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
-import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
+import {
+	registerCoreEventListener,
+	registerResyncListener
+} from '#lib/stores/coreEventBridge.svelte.ts';
 import { forwardToMain, listenForNotebookChanges } from '#lib/notebooks/windowSync.ts';
 import { localBackend, onlyThere, type NotebookBackend } from '#lib/notebooks/backend.svelte.ts';
 import { countTags, type TagCount } from '#lib/notebooks/tags.ts';
@@ -499,20 +502,27 @@ export function emitNotebookChanged(notebookId: string, cardIds: string[] = []):
 }
 
 /**
- * Main window / remote browser: refresh when other windows change a notebook,
- * or the core does (a core turn's notebook tools, or a job saving its run).
+ * Main window and browser: refresh when core changes a notebook (a turn's
+ * notebook tools, or a job saving its run). Returns the function that stops.
  */
+export function watchCoreNotebookChanges(): () => void {
+	const stops = [
+		registerCoreEventListener((event) => {
+			if (event.type === 'notebookChanged') noteChangeHere(event.notebook_id, event.card_ids);
+		}),
+		// Events were missed: a change may have been one of them.
+		registerResyncListener(() => {
+			if (listLoaded) void reloadAllNotebooks();
+		})
+	];
+	return () => stops.forEach((stop) => stop());
+}
+
+/** Main window: refresh when another window changes a notebook. */
 export async function listenForOtherWindowsNotebookChanges(): Promise<() => void> {
-	const offCore = registerCoreEventListener((event) => {
-		if (event.type === 'notebookChanged') noteChangeHere(event.notebook_id, event.card_ids);
-	});
-	const offTauri = await listenForNotebookChanges((c) =>
-		noteChangeHere(c.notebookId, c.cardIds)
-	).catch(() => () => {});
-	return () => {
-		offCore();
-		offTauri();
-	};
+	return listenForNotebookChanges((c) => noteChangeHere(c.notebookId, c.cardIds)).catch(
+		() => () => {}
+	);
 }
 
 function noteChangeHere(notebookId: string, cardIds: string[]): void {
