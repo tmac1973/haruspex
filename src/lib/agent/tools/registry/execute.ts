@@ -19,7 +19,6 @@ import {
 	isCodeWriteTool
 } from '#lib/agent/tools/_codeTabProfile.ts';
 import { videoAvailable } from '#lib/video/binaries.ts';
-import { skillGate } from '#lib/agent/tools/_skillGate.ts';
 import { cameraAccessRefusal } from '#lib/agent/tools/_cameraGate.ts';
 import { getTool, nearestToolName, resolveCall } from '#lib/agent/tools/registry/store.ts';
 import { feedbackOn } from '#lib/agent/tools/registry/policy.ts';
@@ -72,15 +71,6 @@ function generationRefusal(reg: ToolRegistration, ctx: ToolContext): string | nu
 	return null;
 }
 
-async function generationOrSkill(
-	reg: ToolRegistration,
-	ctx: ToolContext
-): Promise<ToolExecOutput | null> {
-	const generation = generationRefusal(reg, ctx);
-	if (generation) return toolResult(toolError(generation));
-	return skillGate(reg.schema.function.name, ctx);
-}
-
 function heldWrite(name: string, args: Record<string, unknown>, ctx: ToolContext): string | null {
 	const paths =
 		name === 'fs_move'
@@ -95,7 +85,7 @@ function heldWrite(name: string, args: Record<string, unknown>, ctx: ToolContext
 	return null;
 }
 
-const PRE_SKILL_CATEGORY_CHECKS: Readonly<Record<string, (ctx: ToolContext) => string | null>> = {
+const CATEGORY_CHECKS: Readonly<Record<string, (ctx: ToolContext) => string | null>> = {
 	sandbox: () => {
 		if (!getSettings().sandboxEnabled) {
 			return 'Python sandbox is disabled. Enable it in Settings → Chat to run code.';
@@ -111,7 +101,6 @@ const PRE_SKILL_CATEGORY_CHECKS: Readonly<Record<string, (ctx: ToolContext) => s
 		feedbackOn()
 			? null
 			: 'Feedback on tools is off. The user can turn it on in Settings → Feedback.',
-	skills: (ctx) => (ctx.skills ? null : 'Skills are not available in this conversation.'),
 	'skills-write': (ctx) =>
 		ctx.skills && ctx.interactive
 			? null
@@ -127,12 +116,12 @@ const PRE_SKILL_CATEGORY_CHECKS: Readonly<Record<string, (ctx: ToolContext) => s
 	camera: (ctx) => cameraAccessRefusal(ctx)
 };
 
-function preSkillRefusal(reg: ToolRegistration, ctx: ToolContext): string | null {
-	const check = PRE_SKILL_CATEGORY_CHECKS[reg.category];
+function categoryRefusal(reg: ToolRegistration, ctx: ToolContext): string | null {
+	const check = CATEGORY_CHECKS[reg.category];
 	return check ? check(ctx) : null;
 }
 
-function postSkillRefusal(reg: ToolRegistration, name: string, ctx: ToolContext): string | null {
+function turnRefusal(reg: ToolRegistration, name: string, ctx: ToolContext): string | null {
 	if (reg.category === 'contacts' && !hasEnabledContactsAccount()) {
 		return 'No contacts account is set up. The user can add one in Settings → Integrations.';
 	}
@@ -180,14 +169,9 @@ async function runTool(
 		const hint = nearestToolName(name);
 		return toolResult(toolError(`Unknown tool: ${name}${hint ? `. Did you mean ${hint}?` : ''}`));
 	}
-	const pre = preSkillRefusal(reg, ctx);
-	if (pre) return toolResult(toolError(pre));
-
-	const early = await generationOrSkill(reg, ctx);
-	if (early) return early;
-
-	const post = postSkillRefusal(reg, name, ctx);
-	if (post) return toolResult(toolError(post));
+	const refusal =
+		categoryRefusal(reg, ctx) ?? generationRefusal(reg, ctx) ?? turnRefusal(reg, name, ctx);
+	if (refusal) return toolResult(toolError(refusal));
 
 	const coerced = coerceArgsToSchema(reg.schema.function.parameters, args);
 	const limited = LIMITED_WRITES.has(name) ? writeOutsideLimit(ctx, coerced.path) : null;

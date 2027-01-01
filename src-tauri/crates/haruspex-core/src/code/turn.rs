@@ -801,15 +801,13 @@ impl CodeTurnService {
                 .command_host()
                 .and_then(|host| host.powershell(&repo_path)),
         });
-        let skills_entries = crate::tools::native::skills::list_skill_catalog(
-            Some(&scope.paths.skills()),
+        if let Some(skills_sec) = crate::tools::native::skills::skills_prompt_section(
+            &scope.paths.skills(),
             Some(&repo_path),
-            Some(&self.core.db),
-            Some(&scope.db),
-        );
-        if let Some(skills_sec) =
-            crate::tools::native::skills::render_skills_prompt_section(&skills_entries)
-        {
+            &self.core.db,
+            &scope.db,
+            descriptor.capability_tier,
+        ) {
             system_prompt.push_str("\n\n");
             system_prompt.push_str(&skills_sec);
         }

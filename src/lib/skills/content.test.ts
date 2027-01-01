@@ -2,10 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 import {
 	holdsSkillContent,
-	loadedSkillNames,
 	renderSkillContent,
 	renderSlashMessage,
-	skillsWithFiles,
 	turnRunsSkill,
 	typedText
 } from './content';
@@ -43,17 +41,8 @@ describe('renderSkillContent', () => {
 	});
 });
 
-describe('loadedSkillNames', () => {
-	it('finds every skill loaded anywhere in the conversation', () => {
-		const names = loadedSkillNames([
-			{ role: 'user', content: 'hi' },
-			{ role: 'tool', content: renderSkillContent(doc()), tool_call_id: 'a' },
-			{
-				role: 'user',
-				content: [{ type: 'text', text: renderSkillContent(doc({ name: 'deploy' })) }]
-			}
-		]);
-		expect([...names].sort()).toEqual(['deploy', 'pdf-tools']);
+describe('holdsSkillContent', () => {
+	it('knows a loaded skill by its named tag', () => {
 		expect(holdsSkillContent(renderSkillContent(doc()))).toBe(true);
 		expect(holdsSkillContent('<skill_content>')).toBe(false);
 	});
@@ -78,19 +67,6 @@ describe('renderSlashMessage / typedText', () => {
 		expect(typedText('hello')).toBe('hello');
 		const loaded = renderSkillContent(doc());
 		expect(typedText(loaded)).toBe(loaded);
-	});
-});
-
-describe('skillsWithFiles', () => {
-	it('names the loaded skills that came with files', () => {
-		const messages = [
-			{
-				role: 'user' as const,
-				content: renderSlashMessage(doc({ files: ['a.md'] }), '/pdf-tools')
-			},
-			{ role: 'tool' as const, content: renderSkillContent(doc({ name: 'plain' })) }
-		];
-		expect(skillsWithFiles(messages)).toEqual(new Set(['pdf-tools']));
 	});
 });
 

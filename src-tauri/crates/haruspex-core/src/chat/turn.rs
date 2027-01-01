@@ -40,6 +40,7 @@ use crate::settings::step_limit::{clamp_step_limit, step_limit_for, CHAT_STEP_LI
 use crate::settings::SettingsSection;
 use crate::sync_util::LockExt;
 use crate::tools::mcp::access::{turn_mcp_tools, McpTurnScope};
+use crate::tools::native::skills::{skills_prompt_section, LOAD_SKILL};
 use crate::tools::{
     ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolModeProfile,
 };
@@ -490,19 +491,18 @@ impl ChatTurnService {
         // a guest has no use for the owner's list.
         let may_load_skills = tool_allowlist
             .as_ref()
-            .is_none_or(|allow| allow.iter().any(|tool| tool == "load_skill"));
+            .is_none_or(|allow| allow.iter().any(|tool| tool == LOAD_SKILL));
         let skills_section = may_load_skills
             .then(|| {
-                crate::tools::native::skills::list_skill_catalog(
-                    Some(&scope.paths.skills()),
+                skills_prompt_section(
+                    &scope.paths.skills(),
                     workdir_path.as_deref(),
-                    Some(&self.core.db),
-                    Some(&scope.db),
+                    &self.core.db,
+                    &scope.db,
+                    descriptor.capability_tier,
                 )
             })
-            .and_then(|entries| {
-                crate::tools::native::skills::render_skills_prompt_section(&entries)
-            });
+            .flatten();
 
         let deep_research = req.deep_research.unwrap_or(false);
         let spoken = spoken_hint(&self.core.db, &scope.db, req.spoken.unwrap_or(false));

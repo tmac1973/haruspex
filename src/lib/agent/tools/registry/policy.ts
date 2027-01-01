@@ -139,8 +139,6 @@ export interface ToolSchemaOpts {
 	codeMcpServers?: string[] | null;
 	interactive?: boolean;
 	toolAllowlist?: Iterable<string>;
-	skillNames?: string[];
-	skillFileNames?: string[];
 	harnessFeedback?: boolean;
 	hasSkills?: boolean;
 	taskOwner?: string;

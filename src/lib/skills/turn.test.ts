@@ -58,42 +58,34 @@ beforeEach(() => {
 describe('prepareTurnSkills', () => {
 	it('lists only usable skills', async () => {
 		const skills = await prepareTurnSkills({});
-		expect(skills).toEqual({
-			catalog: [{ name: 'deploy', description: 'deploy desc', tools: [] }],
-			projectRoot: null
-		});
+		expect(skills).toEqual([{ name: 'deploy', description: 'deploy desc' }]);
 	});
 
 	it('lists the built-in init only in Code mode', async () => {
 		mocks.list.push(skill('init', { codeModeOnly: true }));
 		const names = async (codeMode: boolean) =>
-			(await prepareTurnSkills({ codeMode })).catalog.map((s) => s.name);
+			(await prepareTurnSkills({ codeMode })).map((s) => s.name);
 		expect(await names(false)).not.toContain('init');
 		expect(await names(true)).toContain('init');
 	});
 
 	it('lists nothing, and asks nothing, when autonomous use is off', async () => {
-		// The turn still carries skills: one run with `/name` may read its files.
 		updateSkills({ autonomous: 'off' });
-		expect(await prepareTurnSkills({ projectRoot: '/code/repo' })).toEqual({
-			catalog: [],
-			projectRoot: '/code/repo'
-		});
+		expect(await prepareTurnSkills({ projectRoot: '/code/repo' })).toEqual([]);
 		expect(invoke).not.toHaveBeenCalled();
 	});
 
 	it('lists nothing when no skill is usable, or listing fails', async () => {
 		mocks.list = [skill('x', { shadowed: true })];
-		expect((await prepareTurnSkills({})).catalog).toEqual([]);
+		expect(await prepareTurnSkills({})).toEqual([]);
 		vi.mocked(invoke).mockRejectedValueOnce(new Error('disk gone'));
-		expect((await prepareTurnSkills({})).catalog).toEqual([]);
-		expect(skillsPromptSection({ catalog: [], projectRoot: null })).toBe('');
+		expect(await prepareTurnSkills({})).toEqual([]);
+		expect(skillsPromptSection([])).toBe('');
 	});
 
 	it("lists a trusted repo's skills for Code mode", async () => {
 		updateSkills({ trustedRepos: { '/code/repo': { trusted: true } } });
-		const skills = await prepareTurnSkills({ projectRoot: '/code/repo' });
-		expect(skills?.projectRoot).toBe('/code/repo');
+		await prepareTurnSkills({ projectRoot: '/code/repo' });
 		expect(invoke).toHaveBeenCalledWith('skills_list', {
 			extraDirs: [],
 			projectRoot: '/code/repo'
@@ -217,14 +209,10 @@ describe('shellProject', () => {
 
 describe('skillsPromptSection', () => {
 	it('lists the skills and says how to load one', () => {
-		const text = skillsPromptSection({
-			catalog: [{ name: 'deploy', description: 'Ship it.', tools: [] }],
-			projectRoot: null
-		});
+		const text = skillsPromptSection([{ name: 'deploy', description: 'Ship it.' }]);
 		expect(text).toContain('SKILLS:');
 		expect(text).toContain('- deploy: Ship it.');
 		expect(text).toContain('load_skill');
 		expect(text).toContain('without calling load_skill');
-		expect(skillsPromptSection(undefined)).toBe('');
 	});
 });

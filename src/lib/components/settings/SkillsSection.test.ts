@@ -140,7 +140,7 @@ describe('Settings → Skills', () => {
 
 	it('sets when the model uses skills', async () => {
 		render(SkillsSection);
-		const select = screen.getByDisplayValue('Automatic (remote models only)');
+		const select = screen.getByDisplayValue('Automatic (models over 9B)');
 		await fireEvent.change(select, { target: { value: 'off' } });
 		expect(getSettings().skills.autonomous).toBe('off');
 	});

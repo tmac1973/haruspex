@@ -576,6 +576,7 @@ impl HaruspexCore {
     /// `config`, told which of the registry's tools the user has switched
     /// off in Settings.
     fn without_switched_off_tools(&self, mut config: AgentTurnConfig) -> AgentTurnConfig {
+        use crate::tools::native::skills::{model_picks_skills, LOAD_SKILL};
         use crate::tools::settings_gates::{
             code_helpers_switched_off, families_switched_off, tools_without_a_backend,
         };
@@ -620,6 +621,11 @@ impl HaruspexCore {
         // window (`memoryWritable`).
         if self.active_memory_embedder_for(&user).is_none() {
             off.insert("remember_this".to_string());
+        }
+        // Settings → Skills → When the model uses skills, for this turn's model.
+        let tier = config.descriptor.capability_tier;
+        if !model_picks_skills(Some(&self.db), Some(&user), tier) {
+            off.insert(LOAD_SKILL.to_string());
         }
         config.switched_off_tools = off;
         config

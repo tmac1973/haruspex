@@ -13,8 +13,7 @@
  * What a lean Chat turn may offer, by name. A tool not listed is out, so a
  * new tool stays out of lean mode until someone adds it here on purpose. The
  * registry's other gates still apply to these: `fs_*` needs a working folder,
- * `fs_read_image` vision, `remember_this` writable memory, the skills tools
- * a skill to name.
+ * `fs_read_image` vision, `remember_this` writable memory.
  */
 export const LEAN_CHAT_TOOLS: ReadonlySet<string> = new Set([
 	'web_search',
@@ -23,8 +22,6 @@ export const LEAN_CHAT_TOOLS: ReadonlySet<string> = new Set([
 	'image_search',
 	'haruspex_docs',
 	'remember_this',
-	'load_skill',
-	'read_skill_file',
 	'fs_list_dir',
 	'fs_read_text',
 	'fs_read_pdf',
