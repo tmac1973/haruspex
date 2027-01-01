@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use crate::db::{InstanceDb, UserDb};
+use crate::inference::ModelCapabilityTier;
 use crate::settings::{get_section_value, section_for_app_key};
 use crate::tools::delegates::{ReviewEditorRequest, ToolOutput};
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
@@ -93,6 +94,8 @@ struct SkillsConfig {
     extra_dirs: Vec<String>,
     /// Skills switched off, by name.
     disabled: Vec<String>,
+    /// When the model uses skills: `auto`, `on` or `off`.
+    autonomous: String,
     /// The user's answer for each repository whose own instructions could
     /// reach a turn, keyed by its root.
     trusted_repos: std::collections::HashMap<String, RepoTrust>,
@@ -218,8 +221,49 @@ fn list_skill_catalog_for(
     entries
 }
 
+/// The tool a model loads a skill with.
+pub const LOAD_SKILL: &str = "load_skill";
+
+/// Whether a model of `tier` is told the user's skills and may load one by
+/// itself: Settings → Skills → When the model uses skills. Automatic leaves
+/// out the small-lean tier (lean mode, a model of 9B or smaller), which
+/// follows a skill it picked poorly. A skill the user runs with `/name` comes
+/// with their message, whatever this says.
+pub fn model_picks_skills(
+    db: Option<&InstanceDb>,
+    user: Option<&UserDb>,
+    tier: ModelCapabilityTier,
+) -> bool {
+    match SkillsConfig::load(db, user).autonomous.as_str() {
+        "on" => true,
+        "off" => false,
+        _ => tier != ModelCapabilityTier::SmallLean,
+    }
+}
+
+/// The skills section of a turn's system prompt, for a turn of `user`'s in
+/// `workdir` on a model of `tier`: `None` when the model may not pick a skill
+/// by itself, or there is none to pick.
+pub fn skills_prompt_section(
+    user_skills: &Path,
+    workdir: Option<&Path>,
+    db: &InstanceDb,
+    user: &UserDb,
+    tier: ModelCapabilityTier,
+) -> Option<String> {
+    if !model_picks_skills(Some(db), Some(user), tier) {
+        return None;
+    }
+    render_skills_prompt_section(&list_skill_catalog(
+        Some(user_skills),
+        workdir,
+        Some(db),
+        Some(user),
+    ))
+}
+
 /// Render a compact skills prompt section listing available skills for `load_skill`.
-pub fn render_skills_prompt_section(entries: &[SkillCatalogEntry]) -> Option<String> {
+fn render_skills_prompt_section(entries: &[SkillCatalogEntry]) -> Option<String> {
     if entries.is_empty() {
         return None;
     }
@@ -331,7 +375,8 @@ impl NativeTool for ReadSkillFileTool {
         ToolMeta {
             name: "read_skill_file".into(),
             family: "skills".into(),
-            deferred_on_lean: true,
+            // A skill run with `/name` says to call it, on any model.
+            deferred_on_lean: false,
             covering_skill: None,
             parallel_safe: true,
         }

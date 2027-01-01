@@ -76,8 +76,6 @@ const CHAT = {
 	visionSupported: true,
 	deepResearch: false,
 	hasSkills: true,
-	skillNames: ['notes'],
-	skillFileNames: ['notes'],
 	taskOwner: 'chat:1'
 };
 

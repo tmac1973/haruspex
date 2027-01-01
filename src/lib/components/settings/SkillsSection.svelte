@@ -186,9 +186,9 @@
 	<select
 		value={config.autonomous}
 		onchange={(e) => save({ autonomous: e.currentTarget.value as SkillsConfig['autonomous'] })}
-		title="Automatic lets remote and OpenRouter models pick skills by themselves. Small local models follow that poorly, so they don't."
+		title="Automatic lets a model larger than 9B pick skills by itself. Smaller models follow that poorly, so they don't, nor does any model in lean mode."
 	>
-		<option value="auto">Automatic (remote models only)</option>
+		<option value="auto">Automatic (models over 9B)</option>
 		<option value="on">Always</option>
 		<option value="off">Never</option>
 	</select>

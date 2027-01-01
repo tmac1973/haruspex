@@ -36,11 +36,11 @@ Settings → Skills → When the model uses skills puts your skills' names and d
 
 | Option | What it does |
 |---|---|
-| Automatic (remote models only) | On for remote and OpenRouter models, off for the local model. The default. |
+| Automatic (models over 9B) | On, except in lean mode and for models of 9B or smaller. The default. |
 | Always | On for every model. |
 | Never | Only `/name` runs a skill. |
 
-Small local models often load a skill and then ignore it, so Automatic leaves them out.
+Small models often load a skill and then ignore it, so Automatic leaves them out.
 
 ## Have the model write or update a skill
 

@@ -145,14 +145,6 @@ async function withBase(
 	};
 }
 
-export function readSkillFile(
-	name: string,
-	path: string,
-	projectRoot?: string | null
-): Promise<string> {
-	return rpc.skill_read_file({ name, path, ...searchArgs(projectRoot) });
-}
-
 /**
  * Check what the model asked to write and build the `SKILL.md` to show the
  * user. Rejects with the reason the request was turned back.
@@ -189,6 +181,7 @@ export function saveAgentsMd(cwd: string, text: string): Promise<string> {
  * off for the `small-lean` tier (Lean Mode or <= 9B models, where multi-step
  * "notice, load, follow" struggles) and enables it for medium+ local and
  * remote models (e.g. Gemma 4 12B, Bonsai 27B, Qwen 3.6 35B, Qwen 3.8 Flash).
+ * Core applies the same rule to the turns it runs (`model_picks_skills`).
  */
 export function skillsAutonomous(backend?: BackendOverride): boolean {
 	const setting = getSettings().skills.autonomous;

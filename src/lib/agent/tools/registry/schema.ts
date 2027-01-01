@@ -141,11 +141,6 @@ function specialCategorySchema(
 	if (reg.category === 'harness-feedback') return feedbackOn() ? reg.schema : null;
 	if (reg.category === 'recall') return reg.schema;
 	if (reg.category === 'skills-write') return skillsWriteSchema(reg, filter, opts);
-	if (reg.category === 'skills') {
-		const names =
-			reg.schema.function.name === 'read_skill_file' ? opts.skillFileNames : opts.skillNames;
-		return names?.length ? withSkillEnum(reg.schema, names) : null;
-	}
 	return undefined;
 }
 
@@ -237,21 +232,5 @@ function withoutWhere(schema: ToolDefinition): ToolDefinition {
 	return {
 		...schema,
 		function: { ...schema.function, parameters: { ...params, properties } }
-	};
-}
-
-function withSkillEnum(schema: ToolDefinition, names: string[]): ToolDefinition {
-	const params = schema.function.parameters as {
-		properties: Record<string, Record<string, unknown>>;
-	};
-	return {
-		...schema,
-		function: {
-			...schema.function,
-			parameters: {
-				...params,
-				properties: { ...params.properties, name: { ...params.properties.name, enum: names } }
-			}
-		}
 	};
 }

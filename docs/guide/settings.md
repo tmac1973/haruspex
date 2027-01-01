@@ -83,7 +83,7 @@ See the `memory` page.
 
 Instructions the assistant loads for specific tasks.
 
-- **When the model uses skills**: Automatic (remote models only).
+- **When the model uses skills**: Automatic (models over 9B).
 - **Skills**: turn single skills on or off; **Open skills folder**.
 - **Other skill folders**: extra folders to read skills from.
 - **Repos**: whether Shell and Code use a repo's own skills and AGENTS.md.

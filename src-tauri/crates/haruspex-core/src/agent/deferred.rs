@@ -187,14 +187,15 @@ pub fn recall_result_definition() -> ToolDefinition {
 
 /// Handle `load_tools({ families: [...] })`: returns tool schemas for each requested
 /// family and inlines any covering skill doc from `skill_docs` so the model immediately
-/// has both the schema and workflow guidance in one round-trip.
+/// has both the schema and workflow guidance in one round-trip. A tool the turn
+/// may not call is left out of its family.
 pub fn execute_load_tools(
     args: &Value,
+    config: &AgentTurnConfig,
     registry: &ToolRegistry,
-    external_available: bool,
+    external: Option<&Arc<dyn ExternalToolDelegate>>,
     loaded_families: &mut HashSet<String>,
     loaded_skills: &mut HashSet<String>,
-    skill_docs: &HashMap<String, String>,
     mcp: &BTreeMap<String, Vec<ToolDefinition>>,
 ) -> String {
     let families: Vec<String> = args
@@ -222,12 +223,23 @@ pub fn execute_load_tools(
         );
     }
 
+    // As each call is checked (`iteration::gate_call`): what a setting
+    // switched off is still there when the turn's window hosts it.
+    let may_call = |def: &ToolDefinition| {
+        let name = &def.function.name;
+        config.is_registry_tool_permitted(name)
+            || (config.is_tool_permitted(name) && external.is_some_and(|ext| ext.hosts(name)))
+    };
     let deferred_meta = registry.deferred_families();
     let mut sections = Vec::new();
     for fam in families {
         let defs = match mcp.get(&fam) {
             Some(defs) => defs.clone(),
-            None => registry.definitions_in_family(&fam, external_available),
+            None => {
+                let mut defs = registry.definitions_in_family(&fam, external.is_some());
+                defs.retain(may_call);
+                defs
+            }
         };
         if defs.is_empty() {
             sections.push(format!("Family '{fam}': no tools available."));
@@ -240,7 +252,7 @@ pub fn execute_load_tools(
             defs.len()
         );
         if let Some(Some(skill_slug)) = deferred_meta.get(&fam) {
-            if let Some(doc) = skill_docs.get(skill_slug) {
+            if let Some(doc) = config.skill_docs.get(skill_slug) {
                 loaded_skills.insert(skill_slug.clone());
                 block.push_str(&format!(
                     "\n\n<skill name=\"{skill_slug}\">\n{doc}\n</skill>"
@@ -358,21 +370,66 @@ mod defer_rule_tests {
         assert!(!families.iter().any(|f| f.contains("fs_write_document")));
     }
 
-    #[test]
-    fn load_tools_takes_a_family_copied_with_its_tools() {
+    /// A window that runs every tool and hosts only `fs_write_spreadsheet`.
+    struct Window;
+
+    #[async_trait::async_trait]
+    impl ExternalToolDelegate for Window {
+        fn supports(&self, _: &str) -> bool {
+            true
+        }
+        fn hosts(&self, tool_name: &str) -> bool {
+            tool_name == "fs_write_spreadsheet"
+        }
+        async fn execute(
+            &self,
+            _: &str,
+            _: &str,
+            _: Value,
+            _: tokio_util::sync::CancellationToken,
+        ) -> Result<crate::tools::ToolOutput, String> {
+            Err("not run here".into())
+        }
+    }
+
+    /// What `load_tools` answers for `family` in a turn set up by `prepare`,
+    /// and the families loaded after it.
+    fn load(family: &str, prepare: impl FnOnce(&mut AgentTurnConfig)) -> (String, HashSet<String>) {
         let mut registry = ToolRegistry::new();
         crate::tools::registry::register_default_external_schemas(&mut registry);
+        let mut config = AgentTurnConfig::new("s", "t", descriptor("any"));
+        prepare(&mut config);
+        let window: Arc<dyn ExternalToolDelegate> = Arc::new(Window);
         let mut loaded = HashSet::new();
         let out = execute_load_tools(
-            &json!({ "families": ["documents (fs_write_slides, fs_write_spreadsheet)"] }),
+            &json!({ "families": [family] }),
+            &config,
             &registry,
-            true,
+            Some(&window),
             &mut loaded,
             &mut HashSet::new(),
-            &HashMap::new(),
             &BTreeMap::new(),
         );
+        (out, loaded)
+    }
+
+    #[test]
+    fn load_tools_takes_a_family_copied_with_its_tools() {
+        let (out, loaded) = load("documents (fs_write_slides, fs_write_spreadsheet)", |_| {});
         assert!(loaded.contains("documents"), "{loaded:?}");
         assert!(out.contains("fs_write_slides"), "{out}");
+    }
+
+    #[test]
+    fn load_tools_gives_only_what_the_turn_may_call() {
+        let both = ["fs_write_slides", "fs_write_spreadsheet"].map(String::from);
+        let (out, _) = load("documents", |c| c.denied_tools.extend(both.clone()));
+        assert!(!out.contains("fs_write_slides"), "{out}");
+        assert!(!out.contains("fs_write_spreadsheet"), "{out}");
+
+        // Off in Settings, but this turn's window hosts one of them.
+        let (out, _) = load("documents", |c| c.switched_off_tools.extend(both));
+        assert!(!out.contains("fs_write_slides"), "{out}");
+        assert!(out.contains("fs_write_spreadsheet"), "{out}");
     }
 }

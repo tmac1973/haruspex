@@ -534,11 +534,11 @@ pub async fn execute_tool_batch(
                     let mcp = mcp_family_definitions(config, registry, exec_ctx.external.as_ref());
                     let text = execute_load_tools(
                         &args,
+                        config,
                         registry,
-                        exec_ctx.external.is_some(),
+                        exec_ctx.external.as_ref(),
                         state.loaded_families,
                         state.skill_gate.loaded_set_mut(),
-                        &config.skill_docs,
                         &mcp,
                     );
                     ToolOutput::ok(exec_ctx.redactor.redact(&text))

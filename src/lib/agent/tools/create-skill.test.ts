@@ -3,7 +3,6 @@ import type { SkillDraft } from '#lib/ipc/gen/SkillDraft.ts';
 
 const client = vi.hoisted(() => ({
 	readSkill: vi.fn(),
-	readSkillFile: vi.fn(),
 	draftSkill: vi.fn(),
 	saveSkill: vi.fn(),
 	draftAgentsMd: vi.fn(),
@@ -27,7 +26,7 @@ const draft: SkillDraft = {
 function ctx(over: Partial<ToolContext> = {}): ToolContext {
 	return makeToolContext({
 		interactive: true,
-		skills: { names: [], readable: [], projectRoot: '/code/repo', loaded: new Set() },
+		skills: { projectRoot: '/code/repo' },
 		...over
 	});
 }
@@ -68,7 +67,7 @@ describe('skill writing schemas', () => {
 		getToolSchemas(opts).map((s) => s.function.name);
 
 	it('are offered to an interactive turn with skills, autonomous use or not', () => {
-		const n = names({ hasWorkingDir: false, interactive: true, hasSkills: true, skillNames: [] });
+		const n = names({ hasWorkingDir: false, interactive: true, hasSkills: true });
 		expect(n).toContain('create_skill');
 		expect(n).toContain('update_skill');
 	});

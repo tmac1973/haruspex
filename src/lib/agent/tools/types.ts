@@ -186,26 +186,10 @@ export interface ToolContext {
 	 */
 	deferredTools?: DeferredFamily[];
 	/**
-	 * The skills this turn may load: Chat and Shell turns with autonomous use
-	 * on (see `#lib/skills/turn.ts`). Absent everywhere else, and the skills
-	 * tools refuse without it.
+	 * Present in a turn that may save skills (`create_skill`): the trusted repo
+	 * a project skill goes in, if any.
 	 */
-	skills?: {
-		/** Skills it may load (`load_skill`). */
-		names: string[];
-		/** Skills whose files it may read (`read_skill_file`): those, plus any
-		 *  already in the conversation with files, such as one run by `/name`. */
-		readable: string[];
-		projectRoot: string | null;
-		/** Skills already in the conversation, so one isn't loaded twice. */
-		loaded: Set<string>;
-		/**
-		 * Tool name → the skill that covers it (`metadata.haruspex-tools`). The
-		 * first call to such a tool, while its skill isn't loaded, returns the
-		 * skill instead of running (`_skillGate.ts`).
-		 */
-		covers?: Map<string, string>;
-	};
+	skills?: { projectRoot: string | null };
 	/**
 	 * Where `ask_user_question` sends its question, when the person who can
 	 * answer is not at this keyboard.
@@ -395,8 +379,6 @@ export interface ToolRegistration {
 		/** Runs ffmpeg and melt on the working folder (Settings → Video editing). Chat and
 		 *  the Code tab, interactive only. */
 		| 'video'
-		/** Loading skills. Only for a turn that carries `ToolContext.skills`. */
-		| 'skills'
 		/** Writing skills, each one approved by the user. Interactive Chat and
 		 *  Shell turns only: one that carries `skills` and has someone there. */
 		| 'skills-write'

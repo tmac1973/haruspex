@@ -21,31 +21,14 @@ export function holdsSkillContent(text: string): boolean {
 }
 
 /**
- * The skill a covered tool's call loaded in place of running
- * (`agent/tools/_skillGate.ts`), from that call's result; null for any
- * other result, including `load_skill`'s own.
+ * The skill a covered tool's call loaded in place of running, as saved turns
+ * from before `haruspex-core` ran them have it, from that call's result;
+ * null for any other result, including `load_skill`'s own.
  */
 export function gatedSkill(tool: string, result: string): string | null {
 	if (tool === 'load_skill' || !result.startsWith(OPEN)) return null;
 	const end = result.indexOf('"', OPEN.length);
 	return end > OPEN.length ? result.slice(OPEN.length, end) : null;
-}
-
-/** Names of the skills already loaded somewhere in `messages`. */
-export function loadedSkillNames(messages: ChatMessage[]): Set<string> {
-	const names = new Set<string>();
-	for (const m of messages) {
-		const text = messageText(m.content);
-		let at = text.indexOf(OPEN);
-		while (at >= 0) {
-			const start = at + OPEN.length;
-			const end = text.indexOf('"', start);
-			if (end < 0) break;
-			names.add(text.slice(start, end));
-			at = text.indexOf(OPEN, end);
-		}
-	}
-	return names;
 }
 
 /** A skill's instructions as the model receives them. */
@@ -114,26 +97,4 @@ export function typedText(text: string): string {
 	const after = text.slice(end + CLOSE.length);
 	const note = SLASH_NOTE.exec(after);
 	return note ? after.slice(note[0].length) : text;
-}
-
-/**
- * Loaded skills in `messages` that came with files of their own, whose
- * instructions may point the model at them.
- */
-export function skillsWithFiles(messages: ChatMessage[]): Set<string> {
-	const names = new Set<string>();
-	for (const m of messages) {
-		const text = messageText(m.content);
-		let at = text.indexOf(OPEN);
-		while (at >= 0) {
-			const nameEnd = text.indexOf('"', at + OPEN.length);
-			const end = text.indexOf(CLOSE, at);
-			if (nameEnd < 0 || end < 0) break;
-			if (text.slice(at, end).includes('<skill_resources>')) {
-				names.add(text.slice(at + OPEN.length, nameEnd));
-			}
-			at = text.indexOf(OPEN, end);
-		}
-	}
-	return names;
 }

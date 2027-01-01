@@ -20,7 +20,7 @@ Each works in certain tabs and needs something set up:
 | `cut-video`, `clean-up-talk`, `fix-speech`, `make-sequence`, `save-my-voice` | Chat and the Code tab, with a working folder | the video tools (Settings → Video editing); see the `video-skills` page |
 | `fix-speech` | Chat and the Code tab, with a working folder | the video tools, and a saved voice on a llama.cpp speech server |
 
-Until then, the skill is greyed out in Settings → Skills, with what it needs, and isn't offered. Then the model can load the skill when a request matches, and the skill also loads by itself the first time the model uses one of its tools, such as editing a picture. That depends on Settings → Skills → When the model uses skills: by default, remote and OpenRouter models load skills and the local model doesn't. On any model you can run one yourself by typing `/` and its name, followed by what you want.
+Until then, the skill is greyed out in Settings → Skills, with what it needs, and isn't offered. Then the model can load the skill when a request matches, and the skill also loads by itself the first time the model uses one of its tools, such as editing a picture. That depends on Settings → Skills → When the model uses skills: by default, models over 9B load skills, and smaller ones and lean mode don't. On any model you can run one yourself by typing `/` and its name, followed by what you want.
 
 ## Change a picture you already have: fix-picture
 

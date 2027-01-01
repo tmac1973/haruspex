@@ -366,9 +366,9 @@ export interface SkillsConfig {
 	disabled: string[];
 	/**
 	 * Whether the model sees the skill list and may load a skill by itself.
-	 * `auto`: on for a remote or OpenRouter backend, off for the local model,
-	 * which follows "notice, load, then follow" poorly. `/name` works in every
-	 * case.
+	 * `auto`: on, but for the `small-lean` tier (lean mode, or a model of 9B or
+	 * smaller), which follows "notice, load, then follow" poorly. `/name` works
+	 * in every case.
 	 */
 	autonomous: 'auto' | 'on' | 'off';
 	/**

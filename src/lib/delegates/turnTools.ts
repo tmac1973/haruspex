@@ -4,8 +4,6 @@
  */
 
 import type { ToolSchemaOpts } from '#lib/agent/tools/registry.ts';
-import { skillsWithFiles } from '#lib/skills/content.ts';
-import type { TurnSkills } from '#lib/skills/turn.ts';
 import type { BackendOverride, ChatMessage } from '#lib/api.ts';
 import type { SessionHelperConfig } from '#lib/code/db.ts';
 import type { FeedbackTurn } from '#lib/harnessFeedback/report.ts';
@@ -24,7 +22,6 @@ export interface TurnToolsInput {
 	toolAllowlist?: Iterable<string>;
 	forceFinalTool?: string;
 	feedback?: FeedbackTurn;
-	skills?: TurnSkills;
 	codeSessionId?: string;
 	codeHelpers?: string[] | null;
 	codeHelperConfig?: SessionHelperConfig | null;
@@ -63,9 +60,6 @@ export function turnSchemaOpts(options: TurnToolsInput): ToolSchemaOpts {
 				? [...options.toolAllowlist, options.forceFinalTool]
 				: options.toolAllowlist,
 		harnessFeedback: options.feedback !== undefined,
-		skillNames: options.skills?.catalog.map((s) => s.name),
-		skillFileNames: options.skills && readableSkills(options.skills, options.messages),
-		hasSkills: options.skills !== undefined,
 		backend: options.backend,
 		taskOwner: options.codeSessionId
 			? `code:${options.codeSessionId}`
@@ -73,15 +67,4 @@ export function turnSchemaOpts(options: TurnToolsInput): ToolSchemaOpts {
 				? `chat:${options.conversationId}`
 				: undefined
 	};
-}
-
-/**
- * Skills whose files the model may read this turn: those it may load, and
- * any already in the conversation with files — a skill the user ran with
- * `/name` is readable whether or not autonomous use is on.
- */
-export function readableSkills(skills: TurnSkills, messages: ChatMessage[]): string[] {
-	const names = new Set(skills.catalog.map((s) => s.name));
-	for (const name of skillsWithFiles(messages)) names.add(name);
-	return [...names];
 }
