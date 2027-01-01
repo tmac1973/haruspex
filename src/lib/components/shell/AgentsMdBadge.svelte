@@ -2,10 +2,12 @@
 	/**
 	 * The Shell sidebar's sign that a repo's AGENTS.md is in the turn, and the
 	 * nearest place to stop it: Settings → Skills → Repos is a long way from
-	 * the moment you notice instructions you'd rather not have.
+	 * the moment you notice instructions you'd rather not have. A page of the
+	 * desktop can't keep another answer, so there it only says where to.
 	 */
 	import type { AgentsMd } from '#lib/ipc/gen/AgentsMd.ts';
 	import { describeAgentsMd } from '#lib/skills/agentsMd.ts';
+	import { keepsRepoTrust } from '#lib/skills/project.ts';
 
 	let {
 		agentsMd,
@@ -43,7 +45,7 @@
 			<p>
 				{describeAgentsMd(agentsMd)}{#if root}&nbsp;from <code>{root}</code>{/if}.
 			</p>
-			{#if root}
+			{#if root && keepsRepoTrust()}
 				<button
 					class="btn btn-small"
 					onclick={() => {
@@ -54,6 +56,8 @@
 					Stop using this repo's instructions
 				</button>
 				<p class="hint">Settings → Skills → Repos turns them back on.</p>
+			{:else if root}
+				<p class="hint">In Haruspex, Settings → Skills → Repos turns them off.</p>
 			{/if}
 		</div>
 	{/if}
