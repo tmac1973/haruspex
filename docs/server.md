@@ -237,8 +237,12 @@ tab").
 The image also has the system libraries and fonts that Chromium needs, for the
 Browser (Playwright) MCP server. Add the server in Settings → MCP servers → Add
 from the catalog. Its setup downloads Chromium (400 MB on disk) into the data
-folder, so it survives an upgrade. The image has no browser of its own, and
-`check_3d` doesn't use Playwright's, so `check_3d` doesn't run in the container.
+folder, so it survives an upgrade.
+
+The image has no browser of its own, so `check_3d` and the 3D models job use
+that Chromium too, as soon as it is downloaded. They draw on the CPU. They keep
+Chromium's own sandbox on, which needs the container options in "The sandbox"
+below.
 
 Anything after the image name goes to `haruspex-server`, as on the command
 line: `--port`, `--cert`, `--trusted-proxy` and the rest. A changed
@@ -1343,7 +1347,8 @@ same events. `gh` runs as the server's own account for everyone.
 Turns get the same host tools as the app with its window closed: document
 readers and downloads, pictures, clips, speech and music on the servers
 Settings names, video editing and transcription, documents, spreadsheets and
-decks on the bundled Node, PDF pages, `check_3d` in an installed Chromium,
+decks on the bundled Node, PDF pages, `check_3d` in an installed Chromium
+(or the one Browser (Playwright) downloaded),
 calendars, contacts and cameras. The office builder and `check_3d`'s helpers
 come from the web client's `helpers/` (`--web`); a dev build reads the
 repository's `static/helpers/`.

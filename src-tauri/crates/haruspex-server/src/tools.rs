@@ -29,6 +29,7 @@ use haruspex_services::host_tools::office::{OfficeHost, SCRIPT};
 use haruspex_services::mcp::autostart::{start_enabled, start_where};
 use haruspex_services::mcp::server_config::McpServerConfig;
 use haruspex_services::owner::host_rpc::HostRpcEnv;
+use haruspex_services::owner::mcp_rpc::servers_root_in;
 use haruspex_services::video::binaries::BinaryOverrides;
 
 use crate::host::{Folders, ServerHost};
@@ -81,10 +82,10 @@ pub fn wire(host: &ServerHost, notifier: Arc<dyn Notifier>) {
         )
         .with_media(host.media_host(), s.db.clone())
         .with_office(office_host(&s.folders))
-        .with_check3d(HeadlessCheck3d::new(
-            Arc::new(WebHelpers(s.folders.clone())),
-            s.db.clone(),
-        ))
+        .with_check3d(
+            HeadlessCheck3d::new(Arc::new(WebHelpers(s.folders.clone())), s.db.clone())
+                .with_playwright(servers_root_in(&s.folders.data)),
+        )
         .with_preview(s.preview.clone()),
     );
     tools.warm_up();
