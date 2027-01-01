@@ -369,6 +369,10 @@ pub fn run() {
             let code_service = std::sync::Arc::new(
                 haruspex_core::code::CodeTurnService::new(core_facade.clone()),
             );
+            // What a browser's turns ask: the window shows it too, and may answer.
+            app.manage(haruspex_core::http_api::WebInteractionDelegate::new(
+                core_facade.events.clone(),
+            ));
             app.manage(ext_delegate);
             app.manage(int_delegate);
             app.manage(chat_service);
@@ -1015,6 +1019,7 @@ command_groups! {
         chat_commands::core_external_tool_reply,
         chat_commands::core_external_tool_progress,
         chat_commands::core_interaction_reply,
+        chat_commands::browser_prompts_open,
         chat_commands::core_attach_webview,
         chat_commands::model_judge_reply,
         chat_commands::core_run_python,

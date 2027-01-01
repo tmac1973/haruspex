@@ -62,6 +62,7 @@ export const IPC = {
 	backup_sftp_list: 'backup_sftp_list',
 	backup_sftp_probe: 'backup_sftp_probe',
 	backup_sftp_restore_stage: 'backup_sftp_restore_stage',
+	browser_prompts_open: 'browser_prompts_open',
 	camera_aim: 'camera_aim',
 	camera_alert_send: 'camera_alert_send',
 	camera_calibrate: 'camera_calibrate',

@@ -22,6 +22,16 @@ describe('session approval', () => {
 		resetSessionApproval(a);
 		expect(isSessionApproved(a)).toBe(false);
 	});
+
+	it('is held apart for turns a browser sends', () => {
+		const key = codeApprovalKey('c');
+		const origin = { peerId: 'remote-control', name: 'Remote control' };
+		approveSession(key, origin);
+		expect(isSessionApproved(key)).toBe(false);
+		expect(isSessionApproved(key, origin)).toBe(true);
+		resetSessionApproval(key);
+		expect(isSessionApproved(key, origin)).toBe(false);
+	});
 });
 
 describe('command approval prompts', () => {

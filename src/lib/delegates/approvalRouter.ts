@@ -13,6 +13,7 @@ import {
 	isSessionApproved,
 	SHELL_APPROVAL_KEY
 } from '#lib/stores/codeCommandApproval.svelte.ts';
+import type { PromptOrigin } from '#lib/stores/approvalQueue.svelte.ts';
 import { askFileConflict } from '#lib/stores/fileConflict.svelte.ts';
 import { editWorkdirFiles } from '#lib/stores/fileEditor.svelte.ts';
 import {
@@ -45,10 +46,14 @@ function record(val: unknown): Record<string, unknown> {
 		: {};
 }
 
+/** The `origin` of a request, left out for a turn of this page's own. */
+const from = (origin?: PromptOrigin) => (origin ? { origin } : {});
+
 async function routeMcpApproval(
 	payload: Record<string, unknown>,
 	sessionId: string | null,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	origin?: PromptOrigin
 ): Promise<ApprovalReply> {
 	const inner = record(payload.payload);
 	const serverId = str(inner, 'serverId', 'mcp');
@@ -66,7 +71,8 @@ async function routeMcpApproval(
 			args: record(inner.args),
 			alwaysAsk,
 			why: str(inner, 'why') || null,
-			sessionId
+			sessionId,
+			...from(origin)
 		},
 		signal
 	);
@@ -86,12 +92,13 @@ async function routeMcpApproval(
 async function routeSandboxApproval(
 	payload: Record<string, unknown>,
 	sessionId: string | null,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	origin?: PromptOrigin
 ): Promise<ApprovalReply> {
 	const inner = record(payload.payload);
 	const mode = str(inner, 'mode') === 'every-run' ? 'every-run' : 'once-per-chat';
 	const choice = await askSandboxApproval(
-		{ code: str(inner, 'code', str(payload, 'detail')), mode, chatId: sessionId },
+		{ code: str(inner, 'code', str(payload, 'detail')), mode, chatId: sessionId, ...from(origin) },
 		signal
 	);
 	if (choice === 'allow_chat') return 'approvedForChat';
@@ -101,17 +108,23 @@ async function routeSandboxApproval(
 async function routeMemoryApproval(
 	payload: Record<string, unknown>,
 	sessionId: string | null,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	origin?: PromptOrigin
 ): Promise<ApprovalReply> {
-	if (isMemorySessionApproved()) return 'approved';
+	if (isMemorySessionApproved(origin)) return 'approved';
 	const inner = record(payload.payload);
 	const cat = str(inner, 'category', 'fact') as MemoryCategory;
 	const choice = await askMemoryApproval(
-		{ content: str(inner, 'content', str(payload, 'detail')), category: cat, chatId: sessionId },
+		{
+			content: str(inner, 'content', str(payload, 'detail')),
+			category: cat,
+			chatId: sessionId,
+			...from(origin)
+		},
 		signal
 	);
 	if (choice === 'allow_session') {
-		approveMemorySession();
+		approveMemorySession(origin);
 		return 'approved';
 	}
 	return choice === 'allow_once' ? 'approved' : { denied: { reason: 'User denied memory write' } };
@@ -119,7 +132,8 @@ async function routeMemoryApproval(
 
 export async function routeCoreReviewEditor(
 	payload: Record<string, unknown>,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	origin?: PromptOrigin
 ): Promise<{ accepted: boolean; payload: Record<string, unknown> }> {
 	const inner = record(payload.payload);
 	// Files of a job's working folder, opened in the editor until the user
@@ -147,7 +161,8 @@ export async function routeCoreReviewEditor(
 			save: async (edited) => {
 				savedText = edited;
 			},
-			sessionId: str(payload, 'session_id') || null
+			sessionId: str(payload, 'session_id') || null,
+			...from(origin)
 		},
 		signal
 	);
@@ -171,9 +186,10 @@ async function trustWhatWasSaved(saved: Record<string, unknown>): Promise<void> 
 
 async function routeSkillApproval(
 	payload: Record<string, unknown>,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	origin?: PromptOrigin
 ): Promise<ApprovalReply> {
-	const res = await routeCoreReviewEditor(payload, signal);
+	const res = await routeCoreReviewEditor(payload, signal, origin);
 	return res.accepted
 		? 'approved'
 		: { denied: { reason: str(res.payload, 'reason', 'User denied skill write') } };
@@ -181,24 +197,26 @@ async function routeSkillApproval(
 
 /**
  * Ask the user what core's approval request asks. `signal` withdraws the
- * prompt: core aborts it when the turn that asked has stopped.
+ * prompt: core aborts it when the turn that asked has stopped. `origin` is
+ * set for a browser's turn, asked about in the desktop's window.
  */
 export async function routeCoreApproval(
 	payload: Record<string, unknown>,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	origin?: PromptOrigin
 ): Promise<ApprovalReply> {
 	const kind = str(payload, 'kind', 'command');
 	const sessionId = str(payload, 'session_id') || null;
-	if (kind === 'mcp') return routeMcpApproval(payload, sessionId, signal);
-	if (kind === 'sandbox') return routeSandboxApproval(payload, sessionId, signal);
-	if (kind === 'memory') return routeMemoryApproval(payload, sessionId, signal);
-	if (kind === 'skill') return routeSkillApproval(payload, signal);
+	if (kind === 'mcp') return routeMcpApproval(payload, sessionId, signal, origin);
+	if (kind === 'sandbox') return routeSandboxApproval(payload, sessionId, signal, origin);
+	if (kind === 'memory') return routeMemoryApproval(payload, sessionId, signal, origin);
+	if (kind === 'skill') return routeSkillApproval(payload, signal, origin);
 	if (kind === 'screen') {
 		const inner = record(payload.payload);
 		const target = str(inner, 'target') === 'window' ? 'window' : 'screen';
 		const choice = await waitingOnUser(
 			sessionId,
-			askScreenCapture({ target, chatId: sessionId, sessionId }, signal)
+			askScreenCapture({ target, chatId: sessionId, sessionId, ...from(origin) }, signal)
 		);
 		return choice === 'allow' ? 'approved' : { denied: { reason: 'User denied screen capture' } };
 	}
@@ -210,11 +228,11 @@ export async function routeCoreApproval(
 		const action = (str(inner, 'action', 'snapshot') as CameraAction) || 'snapshot';
 		const choice = await waitingOnUser(
 			sessionId,
-			askCameraUse({ cameras, action, chatId: sessionId, sessionId }, signal)
+			askCameraUse({ cameras, action, chatId: sessionId, sessionId, ...from(origin) }, signal)
 		);
 		return choice === 'allow' ? 'approved' : { denied: { reason: 'User denied camera access' } };
 	}
-	return routeCommandApproval(payload, kind, sessionId, signal);
+	return routeCommandApproval(payload, kind, sessionId, signal, origin);
 }
 
 /**
@@ -227,7 +245,8 @@ async function routeCommandApproval(
 	payload: Record<string, unknown>,
 	kind: string,
 	sessionId: string | null,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	origin?: PromptOrigin
 ): Promise<ApprovalReply> {
 	const reasons = commandReasons(payload);
 	// Core says which commands are asked about every time: one that reaches
@@ -236,7 +255,7 @@ async function routeCommandApproval(
 		record(payload.payload).alwaysAsk === true ||
 		reasons.some((r) => r.label === OUTSIDE_THE_PROJECT);
 	const key = kind === 'command' && sessionId ? codeApprovalKey(sessionId) : SHELL_APPROVAL_KEY;
-	if (!alwaysAsk && isSessionApproved(key)) return 'approved';
+	if (!alwaysAsk && isSessionApproved(key, origin)) return 'approved';
 	const choice = await waitingOnUser(
 		sessionId,
 		askCommandApproval({
@@ -246,11 +265,12 @@ async function routeCommandApproval(
 			sessionId,
 			signal,
 			sessionAllowed: !alwaysAsk,
-			push: record(payload.payload).push === true
+			push: record(payload.payload).push === true,
+			...from(origin)
 		})
 	);
 	if (choice === 'deny') return { denied: { reason: 'User denied' } };
-	if (choice === 'allow_session' && !alwaysAsk) approveSession(key);
+	if (choice === 'allow_session' && !alwaysAsk) approveSession(key, origin);
 	return 'approved';
 }
 
@@ -343,10 +363,11 @@ export async function routeCoreCheckpoint(
 /** "File already exists", for a chat's write. Core picks the name Keep both writes to. */
 export async function routeCoreFileConflict(
 	payload: Record<string, unknown>,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	origin?: PromptOrigin
 ): Promise<'overwrite' | 'keepBoth' | 'keepExisting'> {
 	const chatId = str(payload, 'session_id') || null;
-	const choice = await askFileConflict(str(payload, 'path'), chatId, { signal });
+	const choice = await askFileConflict(str(payload, 'path'), chatId, { signal, ...from(origin) });
 	if (choice === 'overwrite') return 'overwrite';
 	if (choice === 'counter') return 'keepBoth';
 	return 'keepExisting';

@@ -8,6 +8,7 @@
 	 */
 	import Modal from '#lib/components/Modal.svelte';
 	import ModalButton from '#lib/components/ModalButton.svelte';
+	import PromptOriginLabel from '#lib/components/PromptOriginLabel.svelte';
 	import {
 		cameraUseQuestion,
 		getPendingCameraUse,
@@ -19,6 +20,7 @@
 
 <Modal open={pending != null} maxWidth={520} labelledBy="camera-approval-title">
 	{#if pending}
+		<PromptOriginLabel origin={pending.origin} />
 		<h2 id="camera-approval-title">{cameraUseQuestion(pending)}</h2>
 		<div class="button-row">
 			<ModalButton onclick={() => resolveCameraUse('allow')}>

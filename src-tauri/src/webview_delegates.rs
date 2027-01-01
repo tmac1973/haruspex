@@ -409,25 +409,14 @@ impl WebViewInteractionDelegate {
         }
     }
 
-    pub fn resolve(
-        &self,
-        request_id: &str,
-        ok: bool,
-        payload: Value,
-        error: Option<String>,
-    ) -> bool {
-        let prompt = self.pending.lock_or_recover().remove(request_id);
-        if let Some(prompt) = prompt {
-            let res = if ok {
-                Ok(payload)
-            } else {
-                Err(error.unwrap_or_else(|| "Interaction rejected".into()))
-            };
-            let _ = prompt.reply.send(res);
-            true
-        } else {
-            false
-        }
+    /// The window's answer, or why it has none. False when no prompt waits
+    /// for it.
+    pub fn resolve(&self, request_id: &str, answer: Result<Value, String>) -> bool {
+        let Some(prompt) = self.pending.lock_or_recover().remove(request_id) else {
+            return false;
+        };
+        let _ = prompt.reply.send(answer);
+        true
     }
 
     /// Fail every prompt still waiting, whichever window shows it.

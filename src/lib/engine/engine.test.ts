@@ -472,6 +472,18 @@ describe('prompts', () => {
 		expect(await use).toBe('deny');
 	});
 
+	it('leaves out what a browser’s turn asks here: core has sent it to the browsers', async () => {
+		const gone = new AbortController();
+		const origin = { peerId: 'remote-control', name: 'Remote control' };
+		const use = askCameraUse(
+			{ cameras: ['Kitchen'], action: 'listen', chatId: 'c1', origin },
+			gone.signal
+		);
+		expect(currentPrompts('main')).toEqual([]);
+		gone.abort();
+		expect(await use).toBe('deny');
+	});
+
 	it('answers the file-exists question, in the chat that asked', async () => {
 		const write = askFileConflict('report.docx', 'c1');
 		const [p] = currentPrompts('main');

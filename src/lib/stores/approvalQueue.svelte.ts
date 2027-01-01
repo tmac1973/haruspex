@@ -18,12 +18,17 @@
  */
 
 /**
- * Another computer a prompt came from (plan/archive/instance-sync/): its modal says
- * where, and this computer never answers it with its own grants.
+ * Where a prompt came from, when it isn't a turn of this window's: another
+ * computer (plan/archive/instance-sync/), the desktop app in a browser, or a
+ * browser in the desktop app (`stores/browserPrompts.ts`). Its modal says
+ * where, and what was allowed here for a session never answers it.
  */
 export interface PromptOrigin {
 	peerId: string;
 	name: string;
+	/** What the modal says instead of "On <name>", and its tooltip. */
+	label?: string;
+	title?: string;
 }
 
 interface Entry<Req, Res> {

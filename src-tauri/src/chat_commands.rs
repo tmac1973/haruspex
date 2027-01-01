@@ -9,6 +9,8 @@ use haruspex_core::chat::{
     CoreEphemeralTurnResponse,
 };
 
+use haruspex_core::events::CoreEvent;
+use haruspex_core::http_api::WebInteractionDelegate;
 use haruspex_core::tools::{ModelImage, StepTask};
 
 use crate::host_tools::check3d::window_judge::WindowJudges;
@@ -170,15 +172,31 @@ pub fn core_external_tool_progress(
     Ok(delegate.progress(&request_id, &line))
 }
 
+/// A window's answer to one of its own turns' questions, or to one that a
+/// browser's turn asks.
 #[tauri::command]
 pub fn core_interaction_reply(
     delegate: tauri::State<'_, Arc<WebViewInteractionDelegate>>,
+    browsers: tauri::State<'_, WebInteractionDelegate>,
     request_id: String,
     ok: bool,
     payload: Value,
     error: Option<String>,
 ) -> Result<bool, String> {
-    Ok(delegate.resolve(&request_id, ok, payload, error))
+    let answer = if ok {
+        Ok(payload)
+    } else {
+        Err(error.unwrap_or_else(|| "Interaction rejected".into()))
+    };
+    Ok(delegate.resolve(&request_id, answer.clone()) || browsers.resolve(&request_id, answer))
+}
+
+/// What the turns of browsers still ask, for a window that has just opened.
+#[tauri::command]
+pub fn browser_prompts_open(
+    browsers: tauri::State<'_, WebInteractionDelegate>,
+) -> Result<Vec<CoreEvent>, String> {
+    Ok(browsers.open_prompts())
 }
 
 /// A window is listening for tool and interaction requests

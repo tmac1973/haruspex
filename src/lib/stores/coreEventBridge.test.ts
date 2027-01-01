@@ -4,6 +4,8 @@ const mocks = vi.hoisted(() => ({
 	askUserQuestion: vi.fn(),
 	askCommandApproval: vi.fn(),
 	core_interaction_reply: vi.fn(),
+	browser_prompts_open: vi.fn(),
+	browserOrigin: vi.fn(),
 	isTauriRuntime: vi.fn(() => false)
 }));
 
@@ -13,9 +15,14 @@ vi.mock('#lib/ipc/transport.ts', () => ({
 
 vi.mock('#lib/ipc/rpc.ts', () => ({
 	rpc: {
-		core_interaction_reply: mocks.core_interaction_reply
+		core_interaction_reply: mocks.core_interaction_reply,
+		browser_prompts_open: mocks.browser_prompts_open
 	}
 }));
+
+vi.mock('#lib/ipc/events.ts', () => ({ subscribeCoreEvents: async () => () => {} }));
+
+vi.mock('#lib/stores/browserPrompts.ts', () => ({ browserOrigin: mocks.browserOrigin }));
 
 vi.mock('#lib/stores/userQuestion.svelte.ts', () => ({
 	askUserQuestion: mocks.askUserQuestion
@@ -28,12 +35,15 @@ vi.mock('#lib/stores/codeCommandApproval.svelte.ts', async (original) => ({
 	askCommandApproval: mocks.askCommandApproval
 }));
 
+import { approveSession, codeApprovalKey } from '#lib/stores/codeCommandApproval.svelte.ts';
 import { registerSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
 import type { CheckpointDecision } from '#lib/agent/turnTypes.ts';
 import {
 	__emitCoreEventForTest,
 	askOpenPrompts,
-	registerCoreEventListener
+	registerCoreEventListener,
+	startCoreEventBridge,
+	stopCoreEventBridge
 } from '#lib/stores/coreEventBridge.svelte.ts';
 import { getPendingConflict, resolveConflict } from '#lib/stores/fileConflict.svelte.ts';
 import { getPendingApproval, resolveApproval } from '#lib/stores/sandboxApproval.svelte.ts';
@@ -276,6 +286,94 @@ describe('coreEventBridge browser prompt handlers', () => {
 					expect.objectContaining({ requestId: 'shell', payload: { action: 'wrap_up' } })
 				)
 			);
+		});
+	});
+
+	describe('in the desktop’s window', () => {
+		const origin = { peerId: 'remote-control', name: 'Remote control' };
+		const question = (prompt_id: string) =>
+			({
+				type: 'promptRequest',
+				session_id: 's1',
+				prompt_id,
+				kind: 'ask_user',
+				payload: { question: 'Which?', options: ['Red'] }
+			}) as never;
+		const command = (session: string, prompt_id: string) =>
+			({
+				type: 'promptRequest',
+				session_id: session,
+				prompt_id,
+				kind: 'request_approval',
+				payload: { session_id: session, kind: 'command', detail: 'rm -r build' }
+			}) as never;
+		const settled = () => new Promise((r) => setTimeout(r));
+
+		beforeEach(() => {
+			mocks.isTauriRuntime.mockReturnValue(true);
+			mocks.browserOrigin.mockReset().mockResolvedValue(origin);
+			mocks.browser_prompts_open.mockReset().mockResolvedValue([]);
+		});
+
+		it('asks what a browser’s turn asks, says where from, and answers', async () => {
+			mocks.askUserQuestion.mockResolvedValueOnce({ kind: 'selected', labels: ['Red'] });
+			__emitCoreEventForTest(question('w1'));
+			await vi.waitFor(() =>
+				expect(mocks.core_interaction_reply).toHaveBeenCalledWith({
+					requestId: 'w1',
+					ok: true,
+					payload: { answer: 'Red' }
+				})
+			);
+			expect(mocks.askUserQuestion).toHaveBeenCalledWith(
+				expect.objectContaining({ question: 'Which?', origin }),
+				expect.any(AbortSignal)
+			);
+		});
+
+		it('opens and answers nothing that isn’t this window’s to show', async () => {
+			mocks.browserOrigin.mockResolvedValue(null);
+			__emitCoreEventForTest(question('w2'));
+			await settled();
+			expect(mocks.askUserQuestion).not.toHaveBeenCalled();
+			expect(mocks.core_interaction_reply).not.toHaveBeenCalled();
+		});
+
+		it('asks at its start what was asked before it opened', async () => {
+			mocks.askUserQuestion.mockResolvedValueOnce({ kind: 'selected', labels: ['Red'] });
+			mocks.browser_prompts_open.mockResolvedValue([question('w3')]);
+			await startCoreEventBridge();
+			await vi.waitFor(() =>
+				expect(mocks.core_interaction_reply).toHaveBeenCalledWith(
+					expect.objectContaining({ requestId: 'w3', ok: true })
+				)
+			);
+			stopCoreEventBridge();
+		});
+
+		it('doesn’t allow a browser’s command for what was allowed here', async () => {
+			approveSession(codeApprovalKey('s7'));
+			mocks.askCommandApproval.mockResolvedValueOnce('allow_session');
+			__emitCoreEventForTest(command('s7', 'w4'));
+			await vi.waitFor(() => expect(mocks.core_interaction_reply).toHaveBeenCalledTimes(1));
+			expect(mocks.askCommandApproval).toHaveBeenCalledWith(expect.objectContaining({ origin }));
+
+			// "For this session" covers the browser's next one.
+			__emitCoreEventForTest(command('s7', 'w5'));
+			await vi.waitFor(() => expect(mocks.core_interaction_reply).toHaveBeenCalledTimes(2));
+			expect(mocks.askCommandApproval).toHaveBeenCalledTimes(1);
+		});
+
+		it('leaves a browser’s shell at its step limit to the browser', async () => {
+			__emitCoreEventForTest({
+				type: 'promptRequest',
+				session_id: '3',
+				prompt_id: 'w6',
+				kind: 'request_checkpoint',
+				payload: { sessionId: '3', turnId: 'shell-turn-9', kind: 'step_limit', stepsTaken: 5 }
+			} as never);
+			await settled();
+			expect(mocks.core_interaction_reply).not.toHaveBeenCalled();
 		});
 	});
 

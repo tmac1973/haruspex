@@ -144,6 +144,11 @@ impl OwnerHost for AppOwnerHost {
                 .clone(),
             self.auth().clone(),
         )
+        .with_prompts(
+            app.state::<haruspex_core::http_api::WebInteractionDelegate>()
+                .inner()
+                .clone(),
+        )
         .with_code(
             app.state::<Arc<haruspex_core::code::CodeTurnService>>()
                 .inner()
