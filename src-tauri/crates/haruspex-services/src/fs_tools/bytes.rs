@@ -7,7 +7,7 @@
 //! deciding whether an asset already exists.
 
 use super::path::{
-    refuse_if_exists, resolve_in_workdir, workdir_path, workdir_path_for_write,
+    refuse_if_exists, resolve_in_workdir, stat_within_limit, workdir_path, workdir_path_for_write,
     write_bytes_to_workdir, MAX_WRITE_BYTES,
 };
 
@@ -21,6 +21,30 @@ pub async fn fs_read_bytes(workdir: String, rel_path: String) -> Result<Vec<u8>,
     tokio::fs::read(&resolved)
         .await
         .map_err(|e| format!("Failed to read {}: {}", rel_path, e))
+}
+
+/// The largest picture [`fs_picture_base64`] reads.
+const MAX_PICTURE_BYTES: u64 = 20 * 1_048_576;
+
+/// Read a picture as base64, for a page to show: a browser's answer is JSON,
+/// where a list of numbers is several times as long.
+pub async fn fs_picture_base64(workdir: String, rel_path: String) -> Result<String, String> {
+    use base64::Engine;
+    let extension = std::path::Path::new(&rel_path)
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase());
+    if !matches!(extension.as_deref(), Some("png" | "jpg" | "jpeg" | "webp")) {
+        return Err(format!("Not a picture: {rel_path}"));
+    }
+    let resolved = resolve_in_workdir(&workdir_path(&workdir)?, &rel_path)?;
+    if !resolved.is_file() {
+        return Err(super::path::not_a_file(&resolved, &rel_path));
+    }
+    stat_within_limit(&resolved, MAX_PICTURE_BYTES, "Picture").await?;
+    let bytes = tokio::fs::read(&resolved)
+        .await
+        .map_err(|e| format!("Failed to read {rel_path}: {e}"))?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
 /// Write bytes, creating parent directories. With `dry_run`, only the

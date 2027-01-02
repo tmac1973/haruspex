@@ -2,7 +2,6 @@
 	import { rpc } from '#lib/ipc/rpc.ts';
 	import { untrack } from 'svelte';
 	import { errMessage } from '#lib/utils/error.ts';
-	import { invoke } from '@tauri-apps/api/core';
 	import Modal from '#lib/components/Modal.svelte';
 	import Tooltip from '#lib/components/Tooltip.svelte';
 	import { parseAssetSpec } from '#lib/assets/spec/parse.ts';
@@ -67,8 +66,9 @@
 	/** An object URL for the PNG at `relPath`, or null when it isn't there. */
 	async function imageAt(relPath: string): Promise<string | null> {
 		try {
-			const bytes = await invoke<number[]>('fs_read_bytes', { workdir: workingDir, relPath });
-			return URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+			const base64 = await rpc.fs_picture_base64({ workdir: workingDir, relPath });
+			const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+			return URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
 		} catch {
 			return null;
 		}
@@ -135,10 +135,9 @@
 		try {
 			await regenerateMarked(spec, chosen, {
 				exists: (relPath) => rpc.fs_path_exists({ workdir: workingDir, relPath }),
-				move: (fromRel, toRel) =>
-					invoke('fs_move_in_workdir', { workdir: workingDir, fromRel, toRel }),
+				move: (fromRel, toRel) => rpc.fs_move_in_workdir({ workdir: workingDir, fromRel, toRel }),
 				writeSpec: (s) =>
-					invoke('fs_write_text', {
+					rpc.fs_write_text({
 						workdir: workingDir,
 						relPath: specPath,
 						content: renderAssetSpec(s),

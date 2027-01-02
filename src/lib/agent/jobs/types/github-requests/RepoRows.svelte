@@ -1,7 +1,7 @@
 <script lang="ts">
 	// The repos a GitHub requests job watches, each with the user's checkout
 	// of it. Used by the job editor and Home's Add card form.
-	import { invoke } from '@tauri-apps/api/core';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import WorkingDirButton from '#lib/components/WorkingDirButton.svelte';
 	import { checkoutOf } from '#lib/code/checkoutOf.ts';
 	import { badRepo } from '#lib/home/github.ts';
@@ -27,7 +27,7 @@
 	async function verify(i: number, repo: string, checkout: string): Promise<void> {
 		let why: string | null = null;
 		try {
-			const found = await invoke<string | null>('code_checkout_find', {
+			const found = await rpc.code_checkout_find({
 				repo,
 				roots: [checkout]
 			});

@@ -325,12 +325,30 @@
       ]
     },
     {
+      "name": "command_sandbox_probe",
+      "args": null,
+      "channel": null,
+      "ret": "SandboxProbe",
+      "imports": [
+        "SandboxProbe"
+      ]
+    },
+    {
       "name": "command_sandbox_grant_toolchains",
       "args": null,
       "channel": null,
       "ret": "SandboxProbe",
       "imports": [
         "SandboxProbe"
+      ]
+    },
+    {
+      "name": "code_checkout_find",
+      "args": "CheckoutFindArgs",
+      "channel": null,
+      "ret": "string | null",
+      "imports": [
+        "CheckoutFindArgs"
       ]
     },
     {
@@ -2347,6 +2365,33 @@
       "ret": "string",
       "imports": [
         "FsWorkdirPathArgs"
+      ]
+    },
+    {
+      "name": "fs_picture_base64",
+      "args": "FsWorkdirPathArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "FsWorkdirPathArgs"
+      ]
+    },
+    {
+      "name": "fs_write_text",
+      "args": "FsWriteTextArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "FsWriteTextArgs"
+      ]
+    },
+    {
+      "name": "fs_move_in_workdir",
+      "args": "FsMoveArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "FsMoveArgs"
       ]
     },
     {

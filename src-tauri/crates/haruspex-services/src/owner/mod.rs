@@ -17,6 +17,7 @@ pub mod mcp_rpc;
 pub mod media;
 pub mod metrics;
 pub mod pairing;
+pub mod project_files;
 pub mod server;
 pub mod skills_rpc;
 pub mod speech;

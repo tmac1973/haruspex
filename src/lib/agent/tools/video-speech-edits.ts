@@ -8,6 +8,7 @@
  * that says the new words.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { registerTool } from '#lib/agent/tools/registry.ts';
 import { toolError, toolResult, type ToolContext } from '#lib/agent/tools/types.ts';
@@ -74,8 +75,8 @@ async function load(path: string, project: string | null, ctx: ToolContext): Pro
 }
 
 async function save(path: string, edits: SpeechEdits, ctx: ToolContext): Promise<void> {
-	await invoke('fs_write_text', {
-		workdir: ctx.workingDir,
+	await rpc.fs_write_text({
+		workdir: ctx.workingDir ?? '',
 		relPath: path,
 		content: `${JSON.stringify(edits, null, '\t')}\n`,
 		overwrite: true

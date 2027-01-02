@@ -65,6 +65,7 @@ describe('FileEditorModal', () => {
 			content: '# Phase 01, revised\n',
 			overwrite: true
 		});
+		await waitFor(() => expect(screen.getByText<HTMLButtonElement>('Save').disabled).toBe(true));
 
 		await fireEvent.click(screen.getByText('Done'));
 		await expect(done).resolves.toEqual({ saved: ['plan/x/phase-01-setup.md'] });
@@ -138,7 +139,7 @@ describe('FileEditorModal', () => {
 		await type('changed\n');
 		await fireEvent.click(screen.getByText('Save'));
 		// The checkpoint waits for the user: saving doesn't end it.
-		await Promise.resolve();
+		await waitFor(() => expect(screen.getByText<HTMLButtonElement>('Save').disabled).toBe(true));
 		expect(settled).toBe(false);
 		const commands = vi.mocked(invoke).mock.calls.map(([cmd]) => cmd);
 		expect(commands.every((c) => c === 'fs_read_text_full' || c === 'fs_write_text')).toBe(true);

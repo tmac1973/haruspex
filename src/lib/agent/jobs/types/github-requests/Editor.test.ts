@@ -13,18 +13,16 @@ const m = vi.hoisted(() => ({
 	grant: vi.fn()
 }));
 
-vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore({
-		command_sandbox_probe: () => m.probe,
-		code_checkout_find: (a) => (m.origin ? (a as { roots: string[] }).roots[0] : null)
-	})
-);
 vi.mock('#lib/home/github.ts', async (orig) => ({
 	...(await orig<object>()),
 	serverNotice: () => m.notice
 }));
 vi.mock('#lib/ipc/rpc.ts', () => ({
-	rpc: { command_sandbox_grant_toolchains: m.grant }
+	rpc: {
+		command_sandbox_probe: async () => m.probe,
+		command_sandbox_grant_toolchains: m.grant,
+		code_checkout_find: async (a: { roots: string[] }) => (m.origin ? a.roots[0] : null)
+	}
 }));
 vi.mock('#lib/code/checkoutOf.ts', () => ({ checkoutOf: async () => m.found }));
 

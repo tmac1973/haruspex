@@ -17,7 +17,7 @@ export const plainIO: EditorIO = {
 		return { path: null, content, hash: null };
 	},
 	async write(workdir, relPath, content) {
-		await invoke('fs_write_text', { workdir, relPath, content, overwrite: true });
+		await rpc.fs_write_text({ workdir, relPath, content, overwrite: true });
 		return { status: 'saved', hash: '' };
 	}
 };

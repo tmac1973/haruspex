@@ -65,6 +65,7 @@ import type { ChatTurnAck } from '#lib/ipc/gen/ChatTurnAck.ts';
 import type { ChatTurnLive } from '#lib/ipc/gen/ChatTurnLive.ts';
 import type { ChatTurnRunningArgs } from '#lib/ipc/gen/ChatTurnRunningArgs.ts';
 import type { CheckReport } from '#lib/ipc/gen/CheckReport.ts';
+import type { CheckoutFindArgs } from '#lib/ipc/gen/CheckoutFindArgs.ts';
 import type { CodeBgStatusArgs } from '#lib/ipc/gen/CodeBgStatusArgs.ts';
 import type { CodeBgStopArgs } from '#lib/ipc/gen/CodeBgStopArgs.ts';
 import type { CodeBgStopOwnerArgs } from '#lib/ipc/gen/CodeBgStopOwnerArgs.ts';
@@ -159,8 +160,10 @@ import type { FolderOpenArgs } from '#lib/ipc/gen/FolderOpenArgs.ts';
 import type { FsDownloadUrlArgs } from '#lib/ipc/gen/FsDownloadUrlArgs.ts';
 import type { FsEditTextAbsoluteArgs } from '#lib/ipc/gen/FsEditTextAbsoluteArgs.ts';
 import type { FsEditTextArgs } from '#lib/ipc/gen/FsEditTextArgs.ts';
+import type { FsMoveArgs } from '#lib/ipc/gen/FsMoveArgs.ts';
 import type { FsWorkdirPathArgs } from '#lib/ipc/gen/FsWorkdirPathArgs.ts';
 import type { FsWriteTextAbsoluteArgs } from '#lib/ipc/gen/FsWriteTextAbsoluteArgs.ts';
+import type { FsWriteTextArgs } from '#lib/ipc/gen/FsWriteTextArgs.ts';
 import type { GenerationSpend } from '#lib/ipc/gen/GenerationSpend.ts';
 import type { GenerationSpendAdoptArgs } from '#lib/ipc/gen/GenerationSpendAdoptArgs.ts';
 import type { GenerationSpendRecordArgs } from '#lib/ipc/gen/GenerationSpendRecordArgs.ts';
@@ -491,6 +494,9 @@ export const rpc = {
 	code_cancel_turn(args: ShellSessionIdArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.code_cancel_turn, { ...args });
 	},
+	code_checkout_find(args: CheckoutFindArgs): Promise<string | null> {
+		return callRpc<string | null>(IPC.code_checkout_find, { ...args });
+	},
 	code_checkpoint_after(args: CodeCheckpointPathsArgs): Promise<void> {
 		return callRpc<void>(IPC.code_checkpoint_after, { ...args });
 	},
@@ -604,6 +610,9 @@ export const rpc = {
 	},
 	command_sandbox_grant_toolchains(): Promise<SandboxProbe> {
 		return callRpc<SandboxProbe>(IPC.command_sandbox_grant_toolchains);
+	},
+	command_sandbox_probe(): Promise<SandboxProbe> {
+		return callRpc<SandboxProbe>(IPC.command_sandbox_probe);
 	},
 	core_ephemeral_cancel(args: CoreEphemeralCancelArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.core_ephemeral_cancel, { ...args });
@@ -764,14 +773,23 @@ export const rpc = {
 	fs_find_available_path(args: FsWorkdirPathArgs): Promise<string> {
 		return callRpc<string>(IPC.fs_find_available_path, { ...args });
 	},
+	fs_move_in_workdir(args: FsMoveArgs): Promise<void> {
+		return callRpc<void>(IPC.fs_move_in_workdir, { ...args });
+	},
 	fs_path_exists(args: FsWorkdirPathArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.fs_path_exists, { ...args });
+	},
+	fs_picture_base64(args: FsWorkdirPathArgs): Promise<string> {
+		return callRpc<string>(IPC.fs_picture_base64, { ...args });
 	},
 	fs_read_image(args: FsWorkdirPathArgs): Promise<string> {
 		return callRpc<string>(IPC.fs_read_image, { ...args });
 	},
 	fs_read_text_full(args: FsWorkdirPathArgs): Promise<string> {
 		return callRpc<string>(IPC.fs_read_text_full, { ...args });
+	},
+	fs_write_text(args: FsWriteTextArgs): Promise<void> {
+		return callRpc<void>(IPC.fs_write_text, { ...args });
 	},
 	fs_write_text_absolute(args: FsWriteTextAbsoluteArgs): Promise<void> {
 		return callRpc<void>(IPC.fs_write_text_absolute, { ...args });
