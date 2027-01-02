@@ -25,7 +25,12 @@ import { runCheck3d, type Check3dHost, type Check3dReply } from '3d_model_checke
 import type { LoadIo } from '3d_model_checker_core/three/load';
 import { modelFiles, type ModelFiles } from '#lib/models3d/spec/paths.ts';
 import type { ModelEntry } from '#lib/models3d/spec/types.ts';
-import { judgeModel, type ModelStage, type ModelVerdict } from '#lib/models3d/verdict.ts';
+import {
+	judgeModel,
+	type ModelSource,
+	type ModelStage,
+	type ModelVerdict
+} from '#lib/models3d/verdict.ts';
 import { bytesToBase64 } from '#lib/utils/base64.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { runFrameAt } from '#lib/sandbox/frameAt.ts';
@@ -117,6 +122,8 @@ export interface JudgeRunInput {
 	/** The entry's paths; `clipSheet` comes from the entry when not given. */
 	files: Omit<ModelFiles, 'clipSheet'> & Partial<Pick<ModelFiles, 'clipSheet'>>;
 	stage: ModelStage;
+	/** A finished GLB to judge in place of the build module. */
+	source?: ModelSource;
 }
 
 /** A verdict as JSON: the GLB in base64, the sheets the data URLs they are. */
@@ -148,7 +155,8 @@ export async function judgeSerialized(
 ): Promise<SerializedVerdict | { error: string }> {
 	try {
 		const files: ModelFiles = { ...modelFiles(input.entry), ...input.files };
-		const verdict = await judgeModel({ entry: input.entry, files, stage: input.stage, io, signal });
+		const { entry, stage, source } = input;
+		const verdict = await judgeModel({ entry, files, stage, source, io, signal });
 		return { ...verdict, glb: verdict.glb ? bytesToBase64(verdict.glb) : null };
 	} catch (e) {
 		return { error: errMessage(e) };

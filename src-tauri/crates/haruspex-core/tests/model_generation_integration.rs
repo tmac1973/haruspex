@@ -24,8 +24,8 @@ use haruspex_core::job_images::{
 use haruspex_core::jobs::pipelines::model_generation::spec::{model_dir, ModelSpec};
 use haruspex_core::jobs::pipelines::model_generation::write::render_model_spec;
 use haruspex_core::model_judge::{
-    JudgeError, ModelClip, ModelEntry, ModelFiles, ModelJudge, ModelJudgeHost, ModelStage,
-    ModelVerdict,
+    JudgeError, ModelClip, ModelEntry, ModelFiles, ModelJudge, ModelJudgeHost, ModelSource,
+    ModelStage, ModelVerdict,
 };
 use haruspex_core::tools::{
     ApprovalDecision, ApprovalRequest, HostToolBridge, InteractionDelegate, QuestionImage,
@@ -97,6 +97,7 @@ impl ModelJudge for Judge {
         entry: &ModelEntry,
         _files: &ModelFiles,
         stage: ModelStage,
+        _: &ModelSource,
     ) -> Result<ModelVerdict, JudgeError> {
         self.calls.lock().unwrap().push((entry.id.clone(), stage));
         self.verdicts

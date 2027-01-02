@@ -43,6 +43,8 @@ const done: ModelVerdict = {
 	text: 'Wrote assets/generated/model/crate/crate.glb.',
 	sheetPng: 'data:image/png;base64,AAAA',
 	clipSheets: {},
+	bend: null,
+	bendPng: null,
 	glb: new Uint8Array([103, 108, 84, 70])
 };
 
@@ -67,6 +69,18 @@ describe('runJudgeHeadless', () => {
 		expect(JSON.parse(String(init?.body))).toEqual({
 			path: '/work/assets/generated/model/crate/crate.js'
 		});
+	});
+
+	it('passes on a finished GLB to judge in place of the build module', async () => {
+		verdict.judgeModel.mockResolvedValueOnce(done);
+		const source = { glb: 'assets/generated/model/crate/crate.rigged.glb' };
+		await runJudgeHeadless(
+			{ ...input, source },
+			{ cwd: '/work' },
+			'tok',
+			mockFetch(() => new Response())
+		);
+		expect(verdict.judgeModel.mock.lastCall?.[0].source).toEqual(source);
 	});
 
 	it('sends no GLB as null', async () => {

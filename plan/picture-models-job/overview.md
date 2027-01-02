@@ -169,14 +169,21 @@ no character got a passing Walk.
   models are set for the whole installation, so it isn't made per user.
 - Cancel stops the server's job. An error is a sentence for the report.
 
-### Phase 3 — The judge accepts a made model
+### Phase 3 — The judge accepts a made model (done)
 
-- `judgeModel` (`src/lib/models3d/verdict.ts`) takes a source: a build module,
-  as now, or a GLB. For a GLB it runs `checkGlb` with `height`, `ground` and
-  `name`, then the bend test, and at the animate stage `addClips`.
-- The verdict gains `bendPng`, the stretched edges per pose and the bone names.
-- `model_judge.rs` and both hosts (headless and window) pass the source.
-- Tests: the existing verdict tests unchanged, plus a small rigged fixture.
+- `judgeModel` (`src/lib/models3d/verdict.ts`) takes an optional `source`, a GLB
+  in the working folder. Without one it runs the build module, as before.
+- Create stage: the GLB is sized, stood on the floor and named. One that fits
+  already, such as the rig of a model set before, keeps its nodes. A rigged one
+  then goes through the bend test.
+- Animate stage: the animation module's clips are added to the GLB, which keeps
+  its size. So phase 7 passes the GLB the judge gave back, not the server's.
+- The verdict gains `bend` (skeleton, bone names, stretched edges per pose,
+  warnings) and `bendPng`. They only report: the limit is phase 6's.
+- `model_judge.rs` has `ModelSource` (`Module`, `Glb(path)`) and `ModelBend`. Both
+  hosts pass the source. Every caller still says `Module`.
+- Tests: the existing verdict tests unchanged, new ones on a small rigged figure,
+  and a live one that judged phase 1's elf with its five clips in 23 s.
 
 ### Phase 4 — Spec and setting
 

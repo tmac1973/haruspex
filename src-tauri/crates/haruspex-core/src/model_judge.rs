@@ -85,6 +85,30 @@ impl ModelStage {
     }
 }
 
+/// What a judge looks at (`ModelSource` in `verdict.ts`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelSource {
+    /// The entry's build module, and its animation module once animated.
+    Module,
+    /// A finished GLB, relative to the working folder, as a 3D server made or
+    /// rigged it. The judge sets its size, its place and its names; the
+    /// animation module's clips are added to it.
+    Glb(String),
+}
+
+/// How a rigged model's skin took the bend test. It only reports.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModelBend {
+    /// Whether the bones' names make a human-like skeleton.
+    pub humanoid: bool,
+    /// Each bone's name, as an animation module finds it.
+    pub bone_names: Vec<String>,
+    /// Each pose with the edges that stretch too far in it.
+    pub poses: Vec<(String, u32)>,
+    /// What is wrong with the rig itself, whatever the pose.
+    pub warnings: Vec<String>,
+}
+
 /// Whether one model is done, decided in code (`ModelVerdict`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModelVerdict {
@@ -102,6 +126,10 @@ pub struct ModelVerdict {
     /// Animate stage only. From the page they come sorted by name, as
     /// `serde_json` keeps an object's keys.
     pub clip_sheets: Vec<(String, String)>,
+    /// The bend test of a rigged [`ModelSource::Glb`]. Create stage only.
+    pub bend: Option<ModelBend>,
+    /// The rig in each of its poses (PNG data URL), when it could be drawn.
+    pub bend_png: Option<String>,
     /// The GLB to write, or `None` when nothing passed the check.
     pub glb: Option<Vec<u8>>,
 }
@@ -116,9 +144,9 @@ pub enum JudgeError {
 }
 
 /// What decides whether one model is done (`judgeModel`): build it as
-/// `check_3d` would, with the same loader and check, then hold it against
-/// its spec entry (height, named parts and, once animated, its clips). It
-/// writes nothing; the job writes what it returns.
+/// `check_3d` would (or read the GLB it is given), with the same loader and
+/// check, then hold it against its spec entry (height, named parts and, once
+/// animated, its clips). It writes nothing; the job writes what it returns.
 #[async_trait]
 pub trait ModelJudge: Send + Sync {
     async fn judge(
@@ -126,6 +154,7 @@ pub trait ModelJudge: Send + Sync {
         entry: &ModelEntry,
         files: &ModelFiles,
         stage: ModelStage,
+        source: &ModelSource,
     ) -> Result<ModelVerdict, JudgeError>;
 }
 
@@ -139,8 +168,14 @@ pub trait ModelJudgeHost: Send + Sync {
 }
 
 /// What `window.__hxJudgeModel` is called with: `{ entry, files, stage }`,
-/// spelled as `src/lib/models3d/spec/types.ts` spells them.
-pub fn judge_input(entry: &ModelEntry, files: &ModelFiles, stage: ModelStage) -> Value {
+/// spelled as `src/lib/models3d/spec/types.ts` spells them, with a `source`
+/// for a finished GLB.
+pub fn judge_input(
+    entry: &ModelEntry,
+    files: &ModelFiles,
+    stage: ModelStage,
+    source: &ModelSource,
+) -> Value {
     let clips: Vec<Value> = entry
         .clips
         .iter()
@@ -157,7 +192,7 @@ pub fn judge_input(entry: &ModelEntry, files: &ModelFiles, stage: ModelStage) ->
             clip
         })
         .collect();
-    json!({
+    let mut input = json!({
         "entry": {
             "id": entry.id,
             "title": entry.title,
@@ -174,7 +209,42 @@ pub fn judge_input(entry: &ModelEntry, files: &ModelFiles, stage: ModelStage) ->
             "sheet": files.sheet,
         },
         "stage": stage.name(),
-    })
+    });
+    if let ModelSource::Glb(path) = source {
+        input["source"] = json!({ "glb": path });
+    }
+    input
+}
+
+/// The strings listed under `key`.
+fn strings(value: &Value, key: &str) -> Vec<String> {
+    let listed = value.get(key).and_then(Value::as_array);
+    listed
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect()
+}
+
+/// The page's `BendReport`.
+fn bend_of(report: &Value) -> ModelBend {
+    let poses = report.get("poses").and_then(Value::as_array);
+    ModelBend {
+        humanoid: report.get("skeleton").and_then(Value::as_str) == Some("humanoid"),
+        bone_names: strings(report, "boneNames"),
+        poses: poses
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                let stretched = p.get("stretched")?.as_u64()?;
+                Some((
+                    p.get("name")?.as_str()?.to_string(),
+                    u32::try_from(stretched).unwrap_or(u32::MAX),
+                ))
+            })
+            .collect(),
+        warnings: strings(report, "warnings"),
+    }
 }
 
 /// The page's answer as a verdict: `{ error }` is a judge that could not
@@ -185,18 +255,6 @@ pub fn verdict_of(value: &Value) -> Result<ModelVerdict, JudgeError> {
     }
     let Some(done) = value.get("done").and_then(Value::as_bool) else {
         return Err(JudgeError::Failed("the 3D page gave no verdict.".into()));
-    };
-    let strings = |key: &str| -> Vec<String> {
-        value
-            .get(key)
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default()
     };
     let glb = match value.get("glb").and_then(Value::as_str) {
         Some(b64) => Some(
@@ -218,8 +276,8 @@ pub fn verdict_of(value: &Value) -> Result<ModelVerdict, JudgeError> {
         .unwrap_or_default();
     Ok(ModelVerdict {
         done,
-        problems: strings("problems"),
-        warnings: strings("warnings"),
+        problems: strings(value, "problems"),
+        warnings: strings(value, "warnings"),
         text: value
             .get("text")
             .and_then(Value::as_str)
@@ -230,6 +288,11 @@ pub fn verdict_of(value: &Value) -> Result<ModelVerdict, JudgeError> {
             .and_then(Value::as_str)
             .map(str::to_string),
         clip_sheets,
+        bend: value.get("bend").filter(|b| b.is_object()).map(bend_of),
+        bend_png: value
+            .get("bendPng")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         glb,
     })
 }
@@ -277,7 +340,12 @@ mod tests {
 
     #[test]
     fn the_input_is_spelled_as_the_typescript_spells_it() {
-        let input = judge_input(&entry(), &files(), ModelStage::Animate);
+        let input = judge_input(
+            &entry(),
+            &files(),
+            ModelStage::Animate,
+            &ModelSource::Module,
+        );
         assert_eq!(input["stage"], "animate");
         assert_eq!(input["entry"]["height_m"], 0.5);
         assert_eq!(input["entry"]["parts"], json!(["Head"]));
@@ -286,6 +354,42 @@ mod tests {
         assert_eq!(input["entry"]["clips"][1]["airborne"], true);
         assert_eq!(input["files"]["glb"], "d/fox.glb");
         assert_eq!(input["files"]["build"], "d/fox.js");
+        assert!(input.get("source").is_none());
+
+        let made = ModelSource::Glb("d/fox.rigged.glb".into());
+        let input = judge_input(&entry(), &files(), ModelStage::Create, &made);
+        assert_eq!(input["source"], json!({ "glb": "d/fox.rigged.glb" }));
+    }
+
+    #[test]
+    fn a_rigged_models_answer_has_its_bend_test() {
+        let v = verdict_of(&json!({
+            "done": true,
+            "bendPng": "data:image/png;base64,CC",
+            "bend": {
+                "skeleton": "humanoid",
+                "bones": 2,
+                "boneNames": ["Hips", "Spine"],
+                "poses": [
+                    { "name": "arms raised", "view": "front", "stretched": 18, "worst": null },
+                    { "name": "a deep squat", "view": "front", "stretched": 0, "worst": null }
+                ],
+                "warnings": ["w"]
+            }
+        }))
+        .unwrap();
+        assert_eq!(v.bend_png.as_deref(), Some("data:image/png;base64,CC"));
+        assert_eq!(
+            v.bend,
+            Some(ModelBend {
+                humanoid: true,
+                bone_names: vec!["Hips".into(), "Spine".into()],
+                poses: vec![("arms raised".into(), 18), ("a deep squat".into(), 0)],
+                warnings: vec!["w".into()],
+            })
+        );
+        let unrigged = verdict_of(&json!({ "done": true, "bend": null })).unwrap();
+        assert_eq!((unrigged.bend, unrigged.bend_png), (None, None));
     }
 
     #[test]
