@@ -94,7 +94,7 @@ pub fn wire(host: &ServerHost, notifier: Arc<dyn Notifier>) {
     }
     s.core.tools.set_host_bridge(tools);
 
-    // A job's pictures, clips, music and speech, as the app makes them with
+    // A job's pictures, clips, 3D models, music and speech, as the app makes them with
     // its window closed.
     s.core
         .set_job_images(haruspex_services::host_tools::media::job_images::host(
@@ -106,6 +106,9 @@ pub fn wire(host: &ServerHost, notifier: Arc<dyn Notifier>) {
             host.media_host(),
             s.db.clone(),
         ));
+    s.core.set_job_model3d(Arc::new(
+        haruspex_services::host_tools::media::job_model3d::AppJobModel3d::new(s.db.clone()),
+    ));
     let (sound, media) =
         haruspex_services::host_tools::media::job_media::hosts(host.media_host(), s.db.clone());
     s.core.set_job_sound(sound);

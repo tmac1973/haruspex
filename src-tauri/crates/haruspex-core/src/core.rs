@@ -117,6 +117,7 @@ pub struct HaruspexCore {
     job_backup: Arc<RwLock<Option<Arc<dyn crate::job_backup::JobBackupHost>>>>,
     job_images: Arc<RwLock<Option<HostFor<dyn crate::job_images::JobImageHost>>>>,
     job_video: Arc<RwLock<Option<HostFor<dyn crate::job_video::JobVideoHost>>>>,
+    job_model3d: Arc<RwLock<Option<Arc<dyn crate::job_model3d::JobModel3dHost>>>>,
     job_sound: Arc<RwLock<Option<HostFor<dyn crate::job_media::JobSoundHost>>>>,
     job_media: Arc<RwLock<Option<HostFor<dyn crate::job_media::JobMediaHost>>>>,
     model_judges: Arc<RwLock<Option<Arc<dyn crate::model_judge::ModelJudgeHost>>>>,
@@ -288,6 +289,7 @@ impl HaruspexCore {
             job_backup: Arc::new(RwLock::new(None)),
             job_images: Arc::new(RwLock::new(None)),
             job_video: Arc::new(RwLock::new(None)),
+            job_model3d: Arc::new(RwLock::new(None)),
             job_sound: Arc::new(RwLock::new(None)),
             job_media: Arc::new(RwLock::new(None)),
             model_judges: Arc::new(RwLock::new(None)),
@@ -420,6 +422,19 @@ impl HaruspexCore {
     ) -> Option<Arc<dyn crate::job_video::JobVideoHost>> {
         let make = self.job_video.read().ok().and_then(|g| g.clone())?;
         Some(make(user))
+    }
+
+    /// Install the host's 3D models, for jobs that make things with them.
+    /// They are the same for everyone, and nothing is kept in a user's tables.
+    pub fn set_job_model3d(&self, host: Arc<dyn crate::job_model3d::JobModel3dHost>) {
+        if let Ok(mut guard) = self.job_model3d.write() {
+            *guard = Some(host);
+        }
+    }
+
+    /// The host's 3D models; `None` without a host.
+    pub fn job_model3d(&self) -> Option<Arc<dyn crate::job_model3d::JobModel3dHost>> {
+        self.job_model3d.read().ok().and_then(|g| g.clone())
     }
 
     /// The host's music and speech, for a job with sound, made for each run's owner.
