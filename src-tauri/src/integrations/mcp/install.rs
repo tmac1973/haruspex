@@ -6,10 +6,11 @@ pub use haruspex_services::mcp::install::*;
 
 use super::process::SpawnConfig;
 use super::server_config::McpServerConfig;
+use crate::db::InstanceDb;
 use crate::proxy::ProxyConfig;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// `<app_data>/mcp/servers/`.
 pub fn servers_root(app: &AppHandle) -> Result<PathBuf, String> {
@@ -39,7 +40,14 @@ pub fn spawn_config_for(
     config: &McpServerConfig,
     proxy: Option<&ProxyConfig>,
 ) -> Result<SpawnConfig, String> {
-    haruspex_services::mcp::install::spawn_config_for(&servers_root(app)?, config, proxy)
+    let saved = haruspex_services::mcp::autostart::saved(&app.state::<InstanceDb>());
+    let ca = saved.toolchest_ca();
+    haruspex_services::mcp::install::spawn_config_for(
+        &servers_root(app)?,
+        config,
+        proxy,
+        ca.as_deref(),
+    )
 }
 
 /// [`haruspex_services::mcp::install::setup_command_config`] in the app's folder.

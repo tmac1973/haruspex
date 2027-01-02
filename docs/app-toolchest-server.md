@@ -122,7 +122,10 @@ Do this once, signed in to haruspex-server as an admin.
    apps** and approve.
 
 The section then says **Connected**. The certificate is trusted for this
-connection and for the git pushes, not for the whole computer.
+connection, for the git pushes and, on Linux, by the browser of the Browser
+(Playwright) MCP server, so that agents can open previews. It is not trusted
+for the whole computer. If Browser (Playwright) is already running, stop and
+start it in Settings → MCP servers.
 
 If the page that opens at the end doesn't load, copy its address into the
 field that appeared in Haruspex and click **Finish**.

@@ -5,6 +5,7 @@
 //! (`src-tauri/src/integrations/mcp`).
 
 pub mod autostart;
+pub mod browser_trust;
 pub mod catalog;
 pub mod client;
 pub mod companion;

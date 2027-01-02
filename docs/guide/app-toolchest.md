@@ -59,7 +59,7 @@ Some older apps keep one database for both the preview and the live site. Once s
 
 ## If it asks about a certificate
 
-App Toolchest usually signs its own certificate. Compare the fingerprint shown with the one its installer printed, or on its `/certificate` page. If they match, click **Trust and connect**.
+App Toolchest usually signs its own certificate. Compare the fingerprint with its installer's, or its `/certificate` page's. If they match, click **Trust and connect**. On Linux, **Browser (Playwright)** then trusts it too, once restarted.
 
 ## If the address is refused
 
@@ -78,9 +78,9 @@ If the server moves, disconnect, connect to the new address, then **Reconnect** 
 
 ## Sign in again or disconnect
 
-Signing in again can leave an old connection on App Toolchest's **Connections** page. Removing it revokes its git tokens, so **Reconnect** the projects that used them.
+Signing in again can leave an old entry on App Toolchest's **Connections** page. Removing it ends its git tokens: **Reconnect** projects that used them.
 
-**Disconnect** ends the sign-in and removes the server from Haruspex. Your apps stay, and so do its git tokens until you remove its entry on the **Connections** page.
+**Disconnect** signs out and removes the server. Your apps stay, as do its git tokens until you remove its **Connections** entry.
 
 ## On haruspex-server
 
