@@ -300,6 +300,11 @@ impl PipelineContext {
         self.core.job_video(&self.scope)
     }
 
+    /// The host's 3D models.
+    pub fn job_model3d(&self) -> Option<Arc<dyn crate::job_model3d::JobModel3dHost>> {
+        self.core.job_model3d()
+    }
+
     /// The host's music and speech, for this run's owner.
     pub fn job_sound(&self) -> Option<Arc<dyn crate::job_media::JobSoundHost>> {
         self.core.job_sound(&self.scope)

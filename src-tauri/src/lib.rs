@@ -673,6 +673,11 @@ pub fn run() {
                     host_tools::media::media_host(app.handle()),
                     app.state::<InstanceDb>().inner().clone(),
                 ));
+                core_arc.set_job_model3d(std::sync::Arc::new(
+                    host_tools::media::job_model3d::AppJobModel3d::new(
+                        app.state::<InstanceDb>().inner().clone(),
+                    ),
+                ));
                 let (sound, media) = host_tools::media::job_media::hosts(
                     host_tools::media::media_host(app.handle()),
                     app.state::<InstanceDb>().inner().clone(),

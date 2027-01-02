@@ -29,6 +29,7 @@ pub mod inference_queue;
 pub mod job_backup;
 pub mod job_images;
 pub mod job_media;
+pub mod job_model3d;
 pub mod job_video;
 pub mod job_worktree;
 pub mod jobs;

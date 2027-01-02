@@ -29,7 +29,8 @@
 //! ([`job_images`]), with what a job adds: a negative prompt, a sampler,
 //! LoRAs, seamless textures and edits of a picture. The video router makes a job's clips there
 //! too ([`job_video`]), with what a job adds: keeping a clip on the server
-//! and continuing it.
+//! and continuing it. The 3D models make a job's there as well
+//! ([`job_model3d`]).
 
 pub mod background;
 pub mod comfy_graph;
@@ -44,6 +45,7 @@ pub mod image_task;
 pub mod image_upscale;
 pub mod job_images;
 pub mod job_media;
+pub mod job_model3d;
 pub mod job_video;
 pub mod make_asset;
 pub mod model_3d;

@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use haruspex_core::db::InstanceDb;
 use haruspex_core::inference::CancellationToken;
+use haruspex_core::job_model3d::MAX_MODEL3D_SEED as MAX_SEED;
 use haruspex_core::tools::native::draw_texture::io::{named_path, readable, writable, write};
 use haruspex_core::tools::native::model_3d_gen::{DEFAULT_FACES, DEFAULT_TEXTURE};
 use haruspex_core::tools::{ToolExecContext, ToolOutput};
@@ -48,17 +49,15 @@ pub const RIGS: Kind = Kind {
     listed: "rig",
 };
 
-const MODEL_JOBS: &str = "/v1/3d/jobs";
-const RIG_JOBS: &str = "/v1/3d/rig/jobs";
+pub(super) const MODEL_JOBS: &str = "/v1/3d/jobs";
+pub(super) const RIG_JOBS: &str = "/v1/3d/rig/jobs";
 
 /// How often a job is asked how it is doing.
-const POLL: Duration = Duration::from_secs(1);
+pub(super) const POLL: Duration = Duration::from_secs(1);
 /// Long enough to send a model of hundreds of MB, which the server reads
 /// through before it answers.
 const UPLOAD_TIMEOUT_MS: u64 = 10 * 60 * 1000;
 const DOWNLOAD_TIMEOUT_MS: u64 = 10 * 60 * 1000;
-/// The largest seed toolchest takes for these jobs.
-const MAX_SEED: u64 = i32::MAX as u64;
 const FACES: std::ops::RangeInclusive<u64> = 1_000..=500_000;
 const RESOLUTIONS: [u64; 3] = [512, 1024, 1536];
 const TEXTURES: [u64; 4] = [512, 1024, 2048, 4096];
@@ -220,7 +219,7 @@ fn fit_resolution(fields: &mut Map<String, Value>, instance: &Value) -> Option<S
 
 /// A 3D or rig job, as toolchest has it.
 #[derive(Clone, Debug, Default)]
-struct Job {
+pub(super) struct Job {
     id: String,
     status: JobStatus,
     phase: String,
@@ -241,7 +240,7 @@ fn read_job(v: &Value) -> Option<Job> {
 }
 
 /// What a job in flight is doing.
-fn phase_line(job: &Job) -> String {
+pub(super) fn phase_line(job: &Job) -> String {
     if job.status == JobStatus::Queued || job.phase == "queued" {
         return if job.ahead > 0 {
             format!("Queued ({} ahead)", job.ahead)
@@ -270,12 +269,20 @@ fn progress_patch(job: &Job) -> TaskPatch {
     }
 }
 
-/// Everything one call's work needs, settled before it starts.
+/// What a server is asked for.
+pub(super) struct Order {
+    /// `MODEL_JOBS` or `RIG_JOBS`.
+    pub route: &'static str,
+    /// The picture, or the model to rig.
+    pub upload: FilePart,
+    /// The job's own fields, bar `model`.
+    pub fields: Map<String, Value>,
+}
+
+/// Everything one tool call's work needs, settled before it starts.
 struct Work {
     call: Call,
-    /// `MODEL_JOBS` or `RIG_JOBS`.
-    route: &'static str,
-    upload: FilePart,
+    order: Order,
     /// Where the model goes, resolved.
     file: PathBuf,
     /// The same as the answer names it.
@@ -283,28 +290,30 @@ struct Work {
 }
 
 /// What was made.
-struct Made {
-    job: Value,
-    bytes: u64,
-    served_by: String,
+pub(super) struct Made {
+    /// The finished job, as the server tells it.
+    pub job: Value,
+    /// The model, a GLB.
+    pub glb: Vec<u8>,
+    pub served_by: String,
     notes: Vec<String>,
 }
 
 /// Send the job's file and fields; the job. A stopped call drops the upload.
 async fn create(
     server: &Server,
-    work: &Work,
+    order: &Order,
     fields: Map<String, Value>,
     cancel: &CancellationToken,
 ) -> Result<Job, String> {
-    let mut request = server.request("POST", work.route, Some(Value::Object(fields)));
+    let mut request = server.request("POST", order.route, Some(Value::Object(fields)));
     request.timeout_ms = UPLOAD_TIMEOUT_MS;
     let id = uuid::Uuid::new_v4().to_string();
     request.id = Some(id.clone());
     let part = FilePart {
-        field: work.upload.field.clone(),
-        filename: work.upload.filename.clone(),
-        bytes: work.upload.bytes.clone(),
+        field: order.upload.field.clone(),
+        filename: order.upload.filename.clone(),
+        bytes: order.upload.bytes.clone(),
     };
     let sent = crate::comfy::upload_json(
         request,
@@ -317,7 +326,7 @@ async fn create(
             crate::comfy::comfy_cancel(id);
             return Err("Cancelled.".into());
         }
-        sent = sent => sent.map_err(|e| call_error(e, work.route).message())?,
+        sent = sent => sent.map_err(|e| call_error(e, order.route).message())?,
     };
     read_job(&created).ok_or_else(|| "llama-toolchest made no job.".into())
 }
@@ -395,26 +404,26 @@ fn is_glb(bytes: &[u8]) -> bool {
     bytes.starts_with(b"glTF")
 }
 
-/// Run `work` on `picked` and write the model; what was made.
-async fn make_on(
+/// Have `picked` make what `order` asks for, asking how it is doing every
+/// `every`. The job is deleted from the server, however it ended.
+pub(super) async fn make_on(
     picked: &Picked,
-    work: &Work,
-    ctx: &ToolExecContext,
+    order: &Order,
     cancel: &CancellationToken,
     every: Duration,
     on: &(dyn Fn(&Job) + Send + Sync),
 ) -> Result<Made, String> {
     let server = &picked.server;
-    let mut fields = work.call.fields.clone();
+    let mut fields = order.fields.clone();
     let notes = fit_resolution(&mut fields, &picked.instance);
     fields.insert("model".into(), json!(trimmed(picked.instance.get("id"))));
 
-    let job = create(server, work, fields, cancel).await?;
+    let job = create(server, order, fields, cancel).await?;
     on(&job);
-    let job = follow(server, work.route, job, cancel, every, on).await?;
-    let gone = super::toolchest_job::job_route(work.route, &job.id);
-    let bytes = match job.status {
-        JobStatus::Succeeded => download(server, work.route, &job, cancel).await,
+    let job = follow(server, order.route, job, cancel, every, on).await?;
+    let gone = super::toolchest_job::job_route(order.route, &job.id);
+    let glb = match job.status {
+        JobStatus::Succeeded => download(server, order.route, &job, cancel).await,
         JobStatus::Cancelled => Err("Cancelled.".into()),
         _ => Err(format!(
             "llama-toolchest: {}",
@@ -424,13 +433,9 @@ async fn make_on(
             }
         )),
     };
-    let written = match bytes {
-        Ok(bytes) => save(ctx, work, &bytes).await.map(|()| bytes.len() as u64),
-        Err(e) => Err(e),
-    };
     super::toolchest_job::remove_job(server, &gone);
     Ok(Made {
-        bytes: written?,
+        glb: glb?,
         job: job.json,
         served_by: served_by(server),
         notes: notes.into_iter().collect(),
@@ -471,7 +476,7 @@ fn facts(made: &Made) -> Vec<String> {
     if let Some(n) = count("joints") {
         facts.push(format!("{n} bones"));
     }
-    facts.push(format!("{:.1} MB", made.bytes as f64 / 1e6));
+    facts.push(format!("{:.1} MB", made.glb.len() as f64 / 1e6));
     facts
 }
 
@@ -486,7 +491,7 @@ fn answer(made: &Made, work: &Work) -> String {
     }
     all.push(format!("backend: {}", made.served_by));
     let mut lines = vec![format!("Wrote {} ({}).", work.named, all.join(", "))];
-    if work.route == RIG_JOBS {
+    if work.order.route == RIG_JOBS {
         lines.push(match trimmed(made.job.get("skeleton")) {
             "humanoid" => match trimmed(made.job.get("bone_names")) {
                 "none" => {
@@ -504,7 +509,21 @@ fn answer(made: &Made, work: &Work) -> String {
     lines.join(" ")
 }
 
-/// Pick a model of `kind` and run `work` on it.
+/// Run `work` on `picked` and write the model; what was made.
+async fn make_and_save(
+    picked: &Picked,
+    work: &Work,
+    ctx: &ToolExecContext,
+    cancel: &CancellationToken,
+    every: Duration,
+    on: &(dyn Fn(&Job) + Send + Sync),
+) -> Result<Made, String> {
+    let made = make_on(picked, &work.order, cancel, every, on).await?;
+    save(ctx, work, &made.glb).await?;
+    Ok(made)
+}
+
+/// Pick a model of `kind`, run `work` on it and write the model.
 async fn make(
     media: &TurnMedia,
     kind: &Kind,
@@ -515,7 +534,7 @@ async fn make(
 ) -> Result<Made, String> {
     let named = Some(work.call.model.as_str()).filter(|m| !m.is_empty());
     let picked = kind.pick(&media.db, named).await?;
-    make_on(&picked, work, ctx, cancel, POLL, on).await
+    make_and_save(&picked, work, ctx, cancel, POLL, on).await
 }
 
 /// The model `source` names, read to be rigged.
@@ -553,7 +572,7 @@ fn prepare(
     args: &Value,
     ctx: &ToolExecContext,
 ) -> Result<Work, String> {
-    let call = if route == RIG_JOBS {
+    let mut call = if route == RIG_JOBS {
         parse_rig(args)?
     } else {
         parse_generate(args)?
@@ -573,9 +592,12 @@ fn prepare(
     };
     Ok(Work {
         named: named_path(&call.path, workdir),
+        order: Order {
+            route,
+            upload,
+            fields: std::mem::take(&mut call.fields),
+        },
         call,
-        route,
-        upload,
         file,
     })
 }
@@ -625,14 +647,14 @@ fn start_task(
     (key, tasks): (String, crate::tasks::BackgroundTasks),
 ) -> ToolOutput {
     let spec = json!({
-        "request": work.call.fields,
+        "request": work.order.fields,
         "input": work.call.input,
         "model": work.call.model,
         "save": [work.named],
         "codeSessionId": ctx.session_id,
     });
     let file = work.call.path.rsplit(['/', '\\']).next().unwrap_or("");
-    let label = if work.route == RIG_JOBS {
+    let label = if work.order.route == RIG_JOBS {
         format!("Rigging {file}")
     } else {
         format!("Making {file}")
@@ -864,15 +886,19 @@ mod tests {
 
     /// Rig a model on `base`, into `dir`: what was made, and each phase said.
     async fn rig_on(base: String, dir: &Path) -> (Result<String, String>, Vec<String>) {
+        let call = parse_rig(&json!({ "source": "orc.glb", "path": "out/orc-rig.glb", "seed": 3 }))
+            .unwrap();
         let work = Work {
-            call: parse_rig(&json!({ "source": "orc.glb", "path": "out/orc-rig.glb", "seed": 3 }))
-                .unwrap(),
-            route: RIG_JOBS,
-            upload: FilePart {
-                field: "file".into(),
-                filename: "model.glb".into(),
-                bytes: b"glTF-plain".to_vec(),
+            order: Order {
+                route: RIG_JOBS,
+                upload: FilePart {
+                    field: "file".into(),
+                    filename: "model.glb".into(),
+                    bytes: b"glTF-plain".to_vec(),
+                },
+                fields: call.fields.clone(),
             },
+            call,
             file: dir.join("out/orc-rig.glb"),
             named: "out/orc-rig.glb".into(),
         };
@@ -888,7 +914,8 @@ mod tests {
         let phases = Mutex::new(Vec::new());
         let on = |job: &Job| phases.lock().unwrap().push(phase_line(job));
         let cancel = CancellationToken::new();
-        let made = make_on(&picked, &work, &ctx, &cancel, Duration::from_millis(1), &on).await;
+        let every = Duration::from_millis(1);
+        let made = make_and_save(&picked, &work, &ctx, &cancel, every, &on).await;
         let answered = made.map(|made| answer(&made, &work));
         let phases = phases.into_inner().unwrap();
         (answered, phases)
