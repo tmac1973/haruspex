@@ -21,6 +21,9 @@ use haruspex_core::job_images::{
     DrawingModel, ImageCapabilities, ImageError, ImageErrorKind, ImageRequest, ImageResult,
     JobImageHost,
 };
+use haruspex_core::job_model3d::{
+    JobModel3dHost, Made3d, Model3dKind, Model3dRequest, OnPhase, RigRequest,
+};
 use haruspex_core::jobs::pipelines::model_generation::spec::{model_dir, ModelSpec};
 use haruspex_core::jobs::pipelines::model_generation::write::render_model_spec;
 use haruspex_core::model_judge::{
@@ -473,10 +476,73 @@ async fn a_run_with_no_spec_writes_one_from_the_description() {
     );
 }
 
-/// Characters are marked as made from pictures, and the run stops there: the
-/// steps that make them are not in the job yet.
+/// An image model and a 3D server that always make the same things.
+#[derive(Default)]
+struct Studio {
+    /// The 3D server is off.
+    off: bool,
+    made: AtomicUsize,
+}
+
+#[async_trait]
+impl JobImageHost for Studio {
+    fn drawing_model(&self) -> Option<DrawingModel> {
+        Some(DrawingModel::default())
+    }
+
+    async fn capabilities(&self) -> ImageCapabilities {
+        ImageCapabilities::default()
+    }
+
+    async fn generate(
+        &self,
+        _: &ImageRequest,
+        _: &CancellationToken,
+    ) -> Result<ImageResult, ImageError> {
+        Ok(ImageResult {
+            bytes: b"picture".to_vec(),
+            ..ImageResult::default()
+        })
+    }
+}
+
+#[async_trait]
+impl JobModel3dHost for Studio {
+    async fn ready(&self, _: Model3dKind) -> Result<(), String> {
+        if self.off {
+            return Err("No 3D model answers. See Settings → 3D generation.".into());
+        }
+        Ok(())
+    }
+
+    async fn generate(
+        &self,
+        request: Model3dRequest,
+        _: &CancellationToken,
+        _: OnPhase<'_>,
+    ) -> Result<Made3d, String> {
+        assert_eq!(request.picture, b"picture");
+        self.made.fetch_add(1, Ordering::SeqCst);
+        Ok(Made3d {
+            glb: b"raw".to_vec(),
+            ..Made3d::default()
+        })
+    }
+
+    async fn rig(
+        &self,
+        _: RigRequest,
+        _: &CancellationToken,
+        _: OnPhase<'_>,
+    ) -> Result<Made3d, String> {
+        Err("no rigging here".into())
+    }
+}
+
+/// A character is made from a picture and its hammer in code, in one run from
+/// a description.
 #[tokio::test]
-async fn a_job_that_makes_characters_from_pictures_writes_so_in_its_spec() {
+async fn a_job_makes_its_characters_from_pictures_and_the_rest_in_code() {
     let submitted = json!({
         "style": "sculpted",
         "entries": [
@@ -486,32 +552,70 @@ async fn a_job_that_makes_characters_from_pictures_writes_so_in_its_spec() {
               "held_by": { "title": "Ogre", "hand": "right" } }
         ]
     });
-    let judge = Judge::new(vec![pass(b"glb")]);
-    let (h, _) = harness(
-        vec![call("submit_model_spec", submitted)],
-        Some(judge.clone()),
-    )
-    .await;
+    let judge = Judge::new(vec![pass(b"ogre"), pass(b"hammer")]);
+    let script = vec![
+        call("submit_model_spec", submitted),
+        call(
+            "submit_picture_prompt",
+            json!({ "subject": "a fat green ogre" }),
+        ),
+        write(&build_path("hammer"), "// hammer"),
+        check("hammer"),
+    ];
+    let (h, _) = harness(script, Some(judge.clone())).await;
+    let studio = Arc::new(Studio::default());
+    let images = studio.clone();
+    h.core.set_job_images(Arc::new(move |_| images.clone()));
+    h.core.set_job_model3d(studio.clone());
     let ws = h.workspace("ws");
     let cfg = config(json!({ "description": "An ogre", "models_from": "characters" }));
     let job_id = make_job(&h.user, "model_generation", Some(&ws), Some(cfg), &[]);
 
     let run = run_job(&h, job_id).await;
 
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
     assert!(h.llm.system_prompt(0).contains("made from a picture"));
     let written: Value =
         serde_json::from_str(&std::fs::read_to_string(ws.join(SPEC_PATH)).unwrap()).unwrap();
     let [ogre, hammer] = [&written["entries"][0], &written["entries"][1]];
     assert_eq!(ogre["made_from"], "picture");
-    assert_eq!(ogre["body"], "humanoid");
     assert_eq!(ogre["clips"][0]["name"], "Idle");
     assert!(hammer.get("made_from").is_none());
     assert_eq!(hammer["held_by"], json!({ "id": "ogre", "hand": "right" }));
 
+    assert_eq!(h.llm.tool_names(1), ["submit_picture_prompt"]);
+    assert_eq!(studio.made.load(Ordering::SeqCst), 1);
+    let dir = ws.join(model_dir("ogre"));
+    assert_eq!(std::fs::read(dir.join("ogre.glb")).unwrap(), b"ogre");
+    assert_eq!(std::fs::read(dir.join("picture.png")).unwrap(), b"picture");
+    assert!(ws.join(model_dir("hammer")).join("hammer.glb").is_file());
+    // No clips yet, and the report says so rather than leaving it out.
+    let report = std::fs::read_to_string(ws.join(REPORT_PATH)).unwrap();
+    assert!(
+        report.contains("can't animate a model made from a picture yet"),
+        "{report}"
+    );
+}
+
+#[tokio::test]
+async fn a_job_that_needs_a_3d_server_says_it_is_off_before_any_turn() {
+    let (h, _) = harness(Vec::new(), Some(Judge::new(Vec::new()))).await;
+    let studio = Arc::new(Studio {
+        off: true,
+        ..Studio::default()
+    });
+    let images = studio.clone();
+    h.core.set_job_images(Arc::new(move |_| images.clone()));
+    h.core.set_job_model3d(studio);
+    let ws = h.workspace("ws");
+    let cfg = config(json!({ "description": "An ogre", "models_from": "characters" }));
+    let job_id = make_job(&h.user, "model_generation", Some(&ws), Some(cfg), &[]);
+
+    let run = run_job(&h, job_id).await;
+
     assert_eq!(run.status, "failed");
-    let error = run.error.unwrap();
-    assert!(error.contains("from pictures yet: ogre."), "{error}");
-    assert!(judge.calls.lock().unwrap().is_empty());
+    assert!(run.error.unwrap().contains("Settings → 3D generation"));
+    assert_eq!(h.llm.request_count(), 0);
 }
 
 /// A person at the window who answers from a script.

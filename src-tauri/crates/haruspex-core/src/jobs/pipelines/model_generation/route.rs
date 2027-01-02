@@ -42,7 +42,9 @@ pub fn settle(spec: &mut ModelSpec, from: ModelsFrom) {
         let picture = match from {
             ModelsFrom::Code => false,
             ModelsFrom::Characters => e.humanoid,
-            ModelsFrom::All => e.made_from != MadeFrom::Code && (e.humanoid || e.clips.is_empty()),
+            // A character always, as above: a submission that says both
+            // "code" and "humanoid" has contradicted itself.
+            ModelsFrom::All => e.humanoid || (e.made_from != MadeFrom::Code && e.clips.is_empty()),
         };
         if picture {
             e.made_from = MadeFrom::Picture;
@@ -79,26 +81,6 @@ pub fn add_idles(spec: &mut ModelSpec) {
             },
         );
     }
-}
-
-/// The error for a spec with models this version can't make yet, or `None`.
-/// The steps that make them come with the next phase of the plan in
-/// `plan/picture-models-job`; without this, such a model would be built as
-/// code, which the spec did not ask for.
-pub fn not_ready(spec: &ModelSpec) -> Option<String> {
-    let ids: Vec<&str> = spec
-        .entries
-        .iter()
-        .filter(|e| e.made_from == MadeFrom::Picture)
-        .map(|e| e.id.as_str())
-        .collect();
-    (!ids.is_empty()).then(|| {
-        format!(
-            "The 3D models job can't make models from pictures yet: {}. Set made_from to \
-             \"code\", or leave it out.",
-            ids.join(", ")
-        )
-    })
 }
 
 #[cfg(test)]
@@ -185,6 +167,8 @@ mod tests {
     fn all_keeps_a_model_submitted_as_code() {
         let mut s = submitted();
         s.entries[2].made_from = MadeFrom::Code;
+        // Not a character, though: that one is never a jointed doll.
+        s.entries[0].made_from = MadeFrom::Code;
         settle(&mut s, ModelsFrom::All);
         assert_eq!(pictures(&s), ["ogre", "hammer"]);
     }
@@ -202,12 +186,5 @@ mod tests {
         settle(&mut s, ModelsFrom::All);
         assert_eq!(s.entries[0].clips.len(), 1);
         assert!(s.entries[2].clips.is_empty());
-    }
-
-    #[test]
-    fn names_the_models_it_cannot_make_yet() {
-        assert_eq!(not_ready(&settled(ModelsFrom::Code)), None);
-        let why = not_ready(&settled(ModelsFrom::Characters)).unwrap();
-        assert!(why.contains("from pictures yet: ogre."), "{why}");
     }
 }

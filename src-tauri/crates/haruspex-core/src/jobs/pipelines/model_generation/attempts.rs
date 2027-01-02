@@ -62,6 +62,23 @@ pub fn better(a: &Rank, b: Option<&Rank>) -> bool {
     a.problems.len() < b.problems.len()
 }
 
+/// A judge's answer as a verdict: one that fails is a problem for this
+/// attempt, and a cancelled one is an `Err`.
+pub fn verdict_or_problem(
+    judged: Result<ModelVerdict, JudgeError>,
+    cancel: &CancellationToken,
+) -> Result<ModelVerdict, String> {
+    match judged {
+        Ok(v) => Ok(v),
+        Err(_) if cancel.is_cancelled() => Err(CANCELLED.into()),
+        Err(JudgeError::Cancelled) => Err(CANCELLED.into()),
+        Err(JudgeError::Failed(msg)) => Ok(ModelVerdict {
+            problems: vec![format!("The check could not run: {msg}")],
+            ..ModelVerdict::default()
+        }),
+    }
+}
+
 /// The folder one attempt is copied to, under the entry's own.
 pub fn attempt_dir(entry_dir: &str, stage: ModelStage, n: u32) -> String {
     format!("{}attempts/{}-{n:02}/", with_slash(entry_dir), stage.name())
@@ -154,15 +171,7 @@ impl Attempts {
                 &ModelSource::Module,
             )
             .await;
-        let verdict = match judged {
-            Ok(v) => v,
-            Err(_) if self.input.cancel.is_cancelled() => return Err(CANCELLED.into()),
-            Err(JudgeError::Cancelled) => return Err(CANCELLED.into()),
-            Err(JudgeError::Failed(msg)) => ModelVerdict {
-                problems: vec![format!("The check could not run: {msg}")],
-                ..ModelVerdict::default()
-            },
-        };
+        let verdict = verdict_or_problem(judged, &self.input.cancel)?;
         self.count += 1;
         let n = self.count;
         self.save(n, &source, &verdict).await?;

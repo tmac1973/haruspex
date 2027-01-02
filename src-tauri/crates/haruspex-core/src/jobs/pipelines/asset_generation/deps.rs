@@ -37,7 +37,10 @@ use crate::agent::{
 use crate::db::StepStats;
 use crate::image_ops::ops::{image_normalize, image_split_sheet, NormalizeResult, SplitResult};
 use crate::image_ops::profile::{AssetKind, Background, NormalizeProfile};
+use crate::inference::BackendDescriptor;
+use crate::jobs::chain_model::ModelColumns;
 use crate::jobs::pipelines::{add_step_stats, step_stats_from_turn, PipelineContext, CANCELLED};
+use crate::jobs::runner::resolve_columns_descriptor;
 use crate::prompts::chat::{build_chat_system_prompt, ChatPromptContext};
 use crate::sync_util::LockExt;
 use crate::tools::ToolDefinition;
@@ -112,13 +115,15 @@ pub fn tool_call_args(res: &AgentTurnResult, tool_name: &str) -> Vec<Value> {
         .collect()
 }
 
-/// [`AssetTurns`] on the job's model, through a run's [`PipelineContext`].
+/// [`AssetTurns`] on the job's model, or a stage's own, through a run's
+/// [`PipelineContext`].
 ///
 /// Each turn has the chat system prompt, as a TypeScript job turn without its
 /// own system prompt has. What the turns spend adds up here, for the stage
 /// to put on its step with [`ContextTurns::take_stats`].
 pub struct ContextTurns<'a> {
     ctx: &'a PipelineContext,
+    descriptor: BackendDescriptor,
     system: String,
     count: AtomicU32,
     stats: Mutex<Option<StepStats>>,
@@ -126,8 +131,17 @@ pub struct ContextTurns<'a> {
 
 impl<'a> ContextTurns<'a> {
     pub fn new(ctx: &'a PipelineContext) -> Self {
+        Self::on_model(ctx, None)
+    }
+
+    /// The same on a stage's own model; `None` is the job's.
+    pub fn on_model(ctx: &'a PipelineContext, model: Option<&ModelColumns>) -> Self {
+        let descriptor = match model {
+            Some(cols) => resolve_columns_descriptor(cols, &ctx.core),
+            None => ctx.descriptor.clone(),
+        };
         let system = build_chat_system_prompt(&ChatPromptContext {
-            tier: ctx.descriptor.capability_tier,
+            tier: descriptor.capability_tier,
             workdir: ctx.workdir.as_ref().map(|p| p.display().to_string()),
             deferred_families: ctx.core.tools.deferred_families().into_iter().collect(),
             defer: None,
@@ -137,6 +151,7 @@ impl<'a> ContextTurns<'a> {
         });
         Self {
             ctx,
+            descriptor,
             system,
             count: AtomicU32::new(0),
             stats: Mutex::new(None),
@@ -160,7 +175,7 @@ impl<'a> ContextTurns<'a> {
 #[async_trait]
 impl AssetTurns for ContextTurns<'_> {
     fn vision_supported(&self) -> bool {
-        self.ctx.descriptor.vision
+        self.descriptor.vision
     }
 
     async fn forced_turn(&self, turn: ForcedTurn<'_>) -> Result<Vec<Value>, TurnError> {
@@ -173,7 +188,7 @@ impl AssetTurns for ContextTurns<'_> {
             self.count.fetch_add(1, Ordering::SeqCst)
         );
         let name = turn.tool.function.name.clone();
-        let mut cfg = self.ctx.turn_config(&tag);
+        let mut cfg = self.ctx.turn_config_on(&tag, self.descriptor.clone());
         cfg.max_iterations = Some(1);
         cfg.force_final_tool = Some(name.clone());
         cfg.override_tools = Some(vec![turn.tool]);
