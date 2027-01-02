@@ -1,45 +1,66 @@
 # Clips for a rigged model
 
 1. Copy `examples/clips.js` into the project with `copy_skill_files`. It has an
-   `Idle` and a `Wave`, for Godot bone names. Change the names for Mixamo ones.
-2. Write the poses. Keep its `turned` and `clip` as they are: bones don't rest
-   at zero and their own axes point anywhere, so these turn them about the
-   model's axes, from the pose the model stands in.
-3. Call `check_3d` with the rigged file as `path`, the module as `anim`, and an
-   `out`. Then call it on that file with `clip` for each clip, and look.
-4. Correct the angles by what you see, two or three times at most.
+   `Idle`, a `Walk` and a `Wave`, and works with Godot and Mixamo bone names.
+2. Write the poses with `kit.human`, as it does. Don't turn bones one by one.
+   Always make an `Idle`: the clips that play once start and end on it.
+3. Call `check_3d` with the rigged file as `path`, the module as `anim`, an
+   `out`, and `clip` for each clip in turn.
+4. Fix what it reports, then look at the sheet. A clean report only says that
+   nothing is broken. Look for the pose itself: does the raised arm go up, does
+   the hand reach the spot, and in front of the body?
 
-Don't read or measure the `.glb` with a script, in Python or anything else. Guess
-the angles for a pose, look at the sheet, and correct them: that is quicker than
-working them out. If you do need a number, such as where a hand is, have the
-module `throw new Error(...)` with it, and `check_3d` shows the text.
+Don't read or measure the `.glb` with a script. Guess a pose, look, and correct it.
 
-`check_3d` with `bend: true` lists the model's bones, on the line that starts with
-`Bones:`. Use those names. What they are called:
+## `const human = kit.human(object)`
 
-- **Godot names**: `Hips`, `Spine`, `Chest`, `UpperChest`, `Neck`, `Head`, and
-  with `Left` or `Right` in front: `Shoulder`, `UpperArm`, `LowerArm`, `Hand`,
-  `UpperLeg`, `LowerLeg`, `Foot`, `Toes`.
-- **Mixamo names**: `Hips`, `Spine`, `Spine1`, `Spine2`, `Neck`, `Head`, and
-  with `Left` or `Right` in front: `Shoulder`, `Arm`, `ForeArm`, `Hand`,
-  `UpLeg`, `Leg`, `Foot`, `ToeBase`. Put `mixamorig` before each one, with no
-  colon in a module: `mixamorigLeftForeArm`.
-- Fingers, and every bone of a figure that isn't human-like, are `bone_0`,
-  `bone_1` and so on.
+- `human.clip(name, seconds, pose)`: a clip from `pose(u)`, with `u` from 0 to 1.
+  One that plays once gets `{ from: idle(0) }` as a fourth argument, and then
+  starts and ends on that pose. A loop has to end on its own first pose.
+- `human.step(side, t, { stride, lift, planted })`: one foot of a walk or run in
+  place. `stride` and `lift` are in leg lengths (0.62 and 0.1). `planted` is the
+  share of time on the floor: 0.6, and under 0.5 for a run.
+- `human.leg`, `human.arm`, `human.hand` (wrist to fingertips): lengths in metres.
+  Use them for distances, so that a pose suits a short figure as well.
 
-## Poses
+## A pose
 
-A pose gives each bone a list of turns, `['x', 0.3]`, in radians.
+A pose is a change from standing with the arms hanging, whatever the picture
+showed. Every part is optional. Metres and radians; +x is the model's left, +y
+up, +z its front.
 
-- **The model stands with its arms out**, so every clip has to bring them down,
-  as `idle` does. If the picture had hanging arms, lower them less or not at all.
-- +x is the model's left, +y up and +z its front. Think of each bone as it
-  is in the T-pose: its parent's turns carry it along.
-- **x**: positive tips the head and back forward, bends a knee and swings a leg
-  back; negative swings a leg forward. On an upper arm it twists it.
-- **y**: bends an elbow, positive for the right arm and negative for the left.
-- **z**: negative lowers the left arm and positive the right one.
-- A bone's turns happen in order. To raise a forearm, twist the upper arm first,
-  as `wave` does, so that the elbow still bends the right way.
-- Build every clip on `...idle(u)`, as `wave` does. Then the arms stay down, the
-  body keeps breathing, and the clip starts and ends on the idle's pose.
+- `hips: [x, y, z]` moves the hips. The feet stay planted and the knees bend, so
+  lower the hips to crouch.
+- `feet: { Left: { at: [x, y, z], pitch } }`: how far a foot moves from
+  standing, and how far its toes tip down.
+- `hands: { Right: { to: [x, y, z], by } }`: the point the wrist goes to, with
+  the model standing on `[0, 0, 0]`, and how much of the way, from 0 to 1. To
+  touch the floor, put the wrist `human.hand` above it. If the hand can't get
+  there, the error says how far to move the hips.
+- `turns: { Chest: [['x', 0.2]] }`: turns of other bones, in order: `Hips`,
+  `Spine`, `Chest`, `UpperChest`, `Neck`, `Head`, and with `Left` or `Right` in
+  front `Shoulder`, `UpperArm`, `LowerArm`, `Hand`. These names work on a Mixamo
+  rig too.
+  - **x**: negative swings an arm forward and bends an elbow (-1.5 is straight
+    ahead, -2.7 overhead). Positive tips the back and head forward.
+  - **y**: positive turns to the model's left.
+  - **z**: lifts an arm out sideways, positive for the left, negative for the
+    right.
+
+## A figure that isn't human-like
+
+`kit.human` refuses it. Its bones are `bone_0`, `bone_1` and so on, and
+`check_3d` with `bend: true` shows which is which. They don't rest at zero and
+their own axes point anywhere, so turn them about the model's axes:
+
+```js
+object.updateMatrixWorld(true);
+const turned = (bone, axis, angle) => {
+	const parent = bone.parent.getWorldQuaternion(new THREE.Quaternion());
+	const turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(...axis), angle);
+	return parent.clone().invert().multiply(turn).multiply(parent).multiply(bone.quaternion);
+};
+```
+
+Put `turned(bone, [1, 0, 0], angle).toArray()` for each time into a
+`THREE.QuaternionKeyframeTrack` named `bone_3.quaternion`.
