@@ -1,8 +1,8 @@
 /**
  * Client hooks.
  *
- * `init` runs before the app starts. It loads the saved settings every build
- * shares (`#lib/persist.ts`). In the `e2e` Vite mode only, it replaces
+ * `init` runs before the app starts. It loads the saved keys every build
+ * shares (`#lib/persist.ts`) and the settings. In the `e2e` Vite mode only, it replaces
  * Tauri's IPC with the fixture table in `#lib/e2e/installMocks`, so the UI
  * flows run in a plain browser. `import.meta.env.MODE` is a build-time
  * constant: in every other build the branch, and the import with it, is
@@ -38,8 +38,8 @@ export async function init(): Promise<void> {
 		const { invoke } = await import('@tauri-apps/api/core');
 		void startDebugLogFile(invoke);
 	}
-	// Settings shared by every build, into localStorage before any route (and
-	// the stores it imports) loads. See persist.ts.
+	// Keys shared by every build, into localStorage before any route (and the
+	// stores it imports) loads. See persist.ts.
 	await loadSavedItems({ markLoaded: false });
 	// A browser asks its host for nothing before it knows who it is there:
 	// a pairing link's code buys the cookie every other call needs.

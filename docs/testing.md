@@ -169,8 +169,10 @@ npm run e2e:app         # start the driver and run e2e/app/specs/*.e2e.mjs
   - an audit job with two runs, against a model that finds nothing: each
     sample step records its model calls, read back through the app's own
     database commands.
-  - saved settings come back from `webview-store.json` into a webview whose
-    `localStorage` is empty, as they must in a build with another origin.
+  - the settings come back from the database, and the other saved keys from
+    `webview-store.json`, into a webview whose `localStorage` is empty, as
+    they must in a build with another origin; and an editor window that opens
+    leaves the main window's settings as they are.
   - the unified server on 8788, over HTTPS only (`specs/api-*.e2e.mjs`):
     who gets in (a device's token, a cookie and its CSRF header, another
     site), the page's routes, settings refusals, a chat turn streamed over

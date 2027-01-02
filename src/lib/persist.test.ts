@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { allInvokeArgs, invokeHandler } from '#lib/testing/invoke.ts';
+import { SETTINGS_KEY } from '#lib/stores/settings/defaults.ts';
 
 // One mock for every fresh import: `loadPersist` resets modules, and each
 // copy of persist.ts has to get the `invoke` this test drives.
@@ -28,14 +29,32 @@ describe('persist', () => {
 	});
 
 	it('replaces this origin’s keys with the shared file', async () => {
-		localStorage.setItem('haruspex-settings', '{"old":true}');
+		localStorage.setItem('haruspex-audio-volume', '1');
 		localStorage.setItem('haruspex.activeTab', 'jobs');
 		localStorage.setItem('unrelated', 'kept');
-		vi.mocked(invoke).mockResolvedValueOnce({ 'haruspex-settings': '{"new":true}' });
+		vi.mocked(invoke).mockResolvedValueOnce({ 'haruspex-audio-volume': '0.5' });
 		await loadPersist();
-		expect(localStorage.getItem('haruspex-settings')).toBe('{"new":true}');
+		expect(localStorage.getItem('haruspex-audio-volume')).toBe('0.5');
 		expect(localStorage.getItem('haruspex.activeTab')).toBeNull();
 		expect(localStorage.getItem('unrelated')).toBe('kept');
+	});
+
+	// An editor, preview or print window may not read the database, so what it
+	// put here would stay, and the main window follows this storage.
+	it.each([
+		['an old copy of them', { [SETTINGS_KEY]: '{"old":true}' }],
+		['none', {}]
+	])('leaves the settings as the windows have them when the file has %s', async (_, items) => {
+		localStorage.setItem(SETTINGS_KEY, '{"new":true}');
+		vi.mocked(invoke).mockResolvedValueOnce(items);
+		await loadPersist();
+		expect(localStorage.getItem(SETTINGS_KEY)).toBe('{"new":true}');
+	});
+
+	it('takes no settings from the file into an empty localStorage', async () => {
+		vi.mocked(invoke).mockResolvedValueOnce({ [SETTINGS_KEY]: '{"old":true}' });
+		await loadPersist();
+		expect(localStorage.getItem(SETTINGS_KEY)).toBeNull();
 	});
 
 	it('seeds the file from localStorage when there is none', async () => {
