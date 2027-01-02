@@ -21,6 +21,7 @@ pub mod config;
 pub mod create;
 pub mod derive;
 pub mod io;
+pub mod picture;
 pub mod prompts;
 pub mod report;
 pub mod review;
@@ -39,9 +40,11 @@ use std::sync::{Arc, Mutex};
 use crate::agent::deferred::recall_result_definition;
 use crate::agent::{AgentTurnResult, EndTurnWhen};
 use crate::db::StepStats;
+use crate::job_images::JobImageHost;
+use crate::job_model3d::JobModel3dHost;
 use crate::jobs::chain_coding::{handoff_to_coding, run_trigger, CodingHandoff};
 use crate::jobs::chain_model::{stage_model, ModelColumns};
-use crate::jobs::pipelines::asset_generation::deps::tool_call_args;
+use crate::jobs::pipelines::asset_generation::deps::{tool_call_args, ContextTurns};
 use crate::jobs::pipelines::{
     add_step_stats, step_stats_from_turn, PipelineContext, PipelineOutcome, TurnSpec, TurnTools,
     CANCELLED, PROJECT_READ_TOOLS,
@@ -53,7 +56,8 @@ use crate::tools::native::fs::resolve_path;
 
 use animate::{
     animate_stage_description, animate_tool_allowlist, clips_checklist, clips_summary,
-    finish_clips, record_animate_attempt, start_clips, wants_clips, BuildGuard, ANIMATE_TURN_KIND,
+    finish_clips, leave_unanimated, record_animate_attempt, start_clips, wants_clips, BuildGuard,
+    ANIMATE_TURN_KIND,
 };
 use attempts::{Attempt, Attempts, AttemptsInput, ModelJudge, ModelStage};
 use config::ModelGenerationConfig;
@@ -63,6 +67,9 @@ use create::{
     CREATE_TURN_KIND,
 };
 use io::{data_url_bytes, write_model_bytes};
+use picture::{
+    any_from_picture, servers_ready, FromPicture, PictureDeps, NO_IMAGE_MODEL, NO_MODEL3D_HOST,
+};
 use prompts::{
     animate_entry_prompt, animate_repair_prompt, animate_system_prompt, create_entry_prompt,
     create_repair_prompt, create_system_prompt, model_spec_prompt, model_spec_retry_prompt,
@@ -73,7 +80,8 @@ use review::{
     apply_verdicts, is_attended, review_indices, review_question, verdict_of, ReviewAnswer,
     ReviewQuestion,
 };
-use spec::ModelSpec;
+use route::ModelsFrom;
+use spec::{MadeFrom, ModelSpec};
 use stages::{
     derive_failed, derived_spec_line, existing_spec, handoff_description, handoff_extra_config,
     handoff_missing_note, no_model_built, report_output, stage_model_label, write_root_note,
@@ -151,12 +159,37 @@ fn end_when_judged_done(
     })
 }
 
+/// What models made from pictures need, for the whole run.
+struct Pictures<'a> {
+    images: Arc<dyn JobImageHost>,
+    models: Arc<dyn JobModel3dHost>,
+    /// The creation model, which writes the prompts and looks.
+    turns: ContextTurns<'a>,
+}
+
+impl<'a> Pictures<'a> {
+    /// The hosts, once their servers answer. Asked before any work, so that a
+    /// server that is off ends the run with the Settings page to open.
+    async fn ready(ctx: &'a PipelineContext, cfg: &ModelGenerationConfig) -> Result<Self, String> {
+        let images = ctx.job_images().ok_or(NO_IMAGE_MODEL)?;
+        let models = ctx.job_model3d().ok_or(NO_MODEL3D_HOST)?;
+        servers_ready(images.as_ref(), models.as_ref()).await?;
+        Ok(Self {
+            images,
+            models,
+            turns: ContextTurns::on_model(ctx, cfg.create_model.as_ref()),
+        })
+    }
+}
+
 /// The run as its stage turns see it.
 struct Run<'a> {
     ctx: &'a PipelineContext,
     cfg: &'a ModelGenerationConfig,
     workdir: &'a Path,
     judge: Arc<dyn ModelJudge>,
+    /// Set once the spec has an entry made from a picture.
+    pictures: Option<Pictures<'a>>,
     /// What the current stage's turns spent.
     stats: Mutex<Option<StepStats>>,
 }
@@ -168,13 +201,16 @@ impl Run<'_> {
         let res = self.ctx.run(turn).await;
         self.ctx.check_cancelled()?;
         let res = res?;
-        let spent = step_stats_from_turn(&res, now_ms() - started);
+        self.spend(step_stats_from_turn(&res, now_ms() - started));
+        Ok(res)
+    }
+
+    fn spend(&self, spent: StepStats) {
         let mut stats = self.stats.lock_or_recover();
         *stats = Some(match stats.take() {
             Some(so_far) => add_step_stats(&so_far, &spent),
             None => spent,
         });
-        Ok(res)
     }
 
     fn take_stats(&self) -> Option<StepStats> {
@@ -239,19 +275,81 @@ impl Run<'_> {
             .emit_checklist(entry_checklist(spec, states, self.cfg.rounds, running));
     }
 
-    /// Build entry `i` (`buildEntry`): up to `rounds` turns, each judged in
-    /// code. Its rounds count afresh, so a rebuild after review gets them
-    /// all; its attempts go on counting. Every judged build that passed the
-    /// check has its GLB and sheet written, so out of rounds the best one is
-    /// what stays on disk.
+    /// The stage's own line, until an entry says something more exact.
+    fn say_create(&self) {
+        let model = stage_model(&self.ctx.job, self.cfg.create_model.as_ref());
+        self.ctx
+            .emit_progress(create_stage_description(&stage_model_label(&model)));
+    }
+
+    /// Build entry `i` the way its spec says, with the user's note when the
+    /// review left one.
     async fn build_entry(
         &self,
         spec: &ModelSpec,
         states: &mut [EntryState],
         i: usize,
-        first_message: String,
+    ) -> Result<(), String> {
+        match spec.entries[i].made_from {
+            MadeFrom::Picture => self.make_entry(spec, states, i).await,
+            _ => self.code_entry(spec, states, i).await,
+        }
+    }
+
+    /// Make entry `i` from a picture: up to `rounds` passes, each judged.
+    async fn make_entry(
+        &self,
+        spec: &ModelSpec,
+        states: &mut [EntryState],
+        i: usize,
     ) -> Result<(), String> {
         let entry = &spec.entries[i];
+        let pictures = self.pictures.as_ref().ok_or(NO_MODEL3D_HOST)?;
+        let on = |phase: &str| self.ctx.emit_progress(phase);
+        let deps = PictureDeps {
+            turns: &pictures.turns,
+            images: pictures.images.as_ref(),
+            models: pictures.models.as_ref(),
+            judge: self.judge.as_ref(),
+            workdir: self.workdir,
+            cancel: &self.ctx.cancel,
+            on: &on,
+        };
+        start_build(&mut states[i]);
+        let note = states[i].note.clone();
+        let start = states[i].attempts;
+        let mut route = FromPicture::new(&deps, entry, &spec.style, note.as_deref(), start);
+        while states[i].rounds < self.cfg.rounds {
+            self.ctx.check_cancelled()?;
+            let attempt = route.pass().await?;
+            record_create_attempt(&mut states[i], Some(&attempt), route.count);
+            states[i].rounds += 1;
+            if let Some(spent) = pictures.turns.take_stats() {
+                self.spend(spent);
+            }
+            self.publish_create(spec, states, Some(&entry.id));
+            if attempt.done {
+                break;
+            }
+        }
+        finish_build(&mut states[i], route.best().as_ref(), Vec::new());
+        self.say_create();
+        Ok(())
+    }
+
+    /// Build entry `i` in code (`buildEntry`): up to `rounds` turns, each judged in
+    /// code. Its rounds count afresh, so a rebuild after review gets them
+    /// all; its attempts go on counting. Every judged build that passed the
+    /// check has its GLB and sheet written, so out of rounds the best one is
+    /// what stays on disk.
+    async fn code_entry(
+        &self,
+        spec: &ModelSpec,
+        states: &mut [EntryState],
+        i: usize,
+    ) -> Result<(), String> {
+        let entry = &spec.entries[i];
+        let first_message = create_entry_prompt(entry, states[i].note.as_deref());
         let system = format!(
             "{}{}",
             create_system_prompt(spec, colour_options(self.cfg)),
@@ -308,15 +406,12 @@ impl Run<'_> {
         spec: &ModelSpec,
         states: &mut [EntryState],
     ) -> Result<(), String> {
-        let model = stage_model(&self.ctx.job, self.cfg.create_model.as_ref());
-        self.ctx
-            .emit_progress(create_stage_description(&stage_model_label(&model)));
+        self.say_create();
         self.publish_create(spec, states, None);
         for (i, entry) in spec.entries.iter().enumerate() {
             self.ctx.check_cancelled()?;
             self.publish_create(spec, states, Some(&entry.id));
-            self.build_entry(spec, states, i, create_entry_prompt(entry, None))
-                .await?;
+            self.build_entry(spec, states, i).await?;
             self.publish_create(spec, states, Some(&entry.id));
         }
         Ok(())
@@ -425,8 +520,7 @@ impl Run<'_> {
             for &i in &rebuild {
                 let entry = &spec.entries[i];
                 self.publish_create(spec, states, Some(&entry.id));
-                let first = create_entry_prompt(entry, states[i].note.as_deref());
-                self.build_entry(spec, states, i, first).await?;
+                self.build_entry(spec, states, i).await?;
                 self.publish_create(spec, states, None);
             }
             indices = rebuild;
@@ -527,6 +621,10 @@ impl Run<'_> {
             if !wants_clips(entry, &states[i]) {
                 continue;
             }
+            if entry.made_from == MadeFrom::Picture {
+                leave_unanimated(&mut states[i]);
+                continue;
+            }
             self.ctx.check_cancelled()?;
             self.publish_clips(spec, states, Some(&entry.id));
             self.animate_entry(spec, states, i).await?;
@@ -556,11 +654,12 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
     if attended && !ctx.interaction.can_ask() {
         return Err(NOBODY_TO_REVIEW.into());
     }
-    let run = Run {
+    let mut run = Run {
         ctx,
         cfg: &cfg,
         workdir: &workdir,
         judge,
+        pictures: None,
         stats: Mutex::new(None),
     };
 
@@ -575,6 +674,9 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
         }
         None => {
             let description = cfg.description.as_deref().ok_or(NO_SPEC_NO_DESCRIPTION)?;
+            if cfg.models_from != ModelsFrom::Code {
+                run.pictures = Some(Pictures::ready(ctx, &cfg).await?);
+            }
             let spec = run.derive(description, &spec_path).await?;
             write_model_bytes(
                 &workdir,
@@ -592,8 +694,8 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
         }
     };
 
-    if let Some(why) = route::not_ready(&spec) {
-        return Err(why);
+    if run.pictures.is_none() && any_from_picture(&spec) {
+        run.pictures = Some(Pictures::ready(ctx, &cfg).await?);
     }
 
     // ── Create ──────────────────────────────────────────────────────────

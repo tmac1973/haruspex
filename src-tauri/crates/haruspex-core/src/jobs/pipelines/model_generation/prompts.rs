@@ -42,7 +42,8 @@ fn picture_lines(from: ModelsFrom) -> Vec<String> {
     let held: &[&str] = &[
         "   - A character's hands are empty. A weapon, a tool or a shield is an entry of",
         "     its own, with held_by: who holds it and in which hand. Its height_m is its",
-        "     length, standing on end. Do not put it in the character's description.",
+        "     length, standing on end. Say nothing about it in the character's",
+        "     description, not even that the hands are free for it.",
     ];
     which.iter().chain(held).map(|l| l.to_string()).collect()
 }

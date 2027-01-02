@@ -40,6 +40,20 @@ pub fn animate_stage_description(model_label: &str) -> String {
     format!("Animate the models with clips · {model_label}")
 }
 
+/// What the report says of the clips of a model made from a picture, until
+/// the job can give it a skeleton (phases 6 and 7 of `plan/picture-models-job`).
+pub const NO_CLIPS_FROM_PICTURE: &str =
+    "The job can't animate a model made from a picture yet, so it has no clips.";
+
+/// Mark the clips of a model this stage can't animate yet.
+pub fn leave_unanimated(state: &mut EntryState) {
+    state.clips = Some(ClipsState {
+        status: ClipsStatus::NeedsWork,
+        problems: vec![NO_CLIPS_FROM_PICTURE.into()],
+        ..ClipsState::pending()
+    });
+}
+
 /// Whether the stage animates this entry: built, kept, and with clips to
 /// make.
 pub fn wants_clips(entry: &ModelEntry, state: &EntryState) -> bool {

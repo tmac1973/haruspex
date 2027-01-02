@@ -193,8 +193,8 @@ no character got a passing Walk.
 - Config `models_from` (`code`, `characters`, `all`), default `code`. It steers
   only the spec the job writes itself. A spec someone wrote decides for itself.
 - One rule in `model_generation/route.rs`. `characters`: every human-like entry is
-  made from a picture, whatever was submitted. `all`: everything is, except what
-  was submitted as `code` and what moves without being human-like. It also clears
+  made from a picture, whatever was submitted. `all`: those too, and
+  everything else that doesn't move, except what was submitted as `code`. It also clears
   the parts and adds the `Idle`. For a spec someone wrote, the `Idle` is added for
   the run and the file stays as it is.
 - The job's tool knows no ids, so its `held_by` names the holder by title and the
@@ -202,20 +202,24 @@ no character got a passing Walk.
 - The spec prompt and both tools mention none of this while the setting is `code`.
   Guided planning still passes `code` (phase 9).
 - Not in the editor yet; the window carries the setting untouched.
-- Until phase 5, a run whose spec has a picture entry stops with an error that
-  names it (`route::not_ready`), so it is never quietly built as code. Phase 5
-  removes that.
 
-### Phase 5 — Create from a picture
+### Phase 5 — Create from a picture (done)
 
-- New `pipelines/model_generation/picture.rs`: prompt, draw, look, make, clean,
-  look. `build_entry` chooses the route per entry.
-- The picture prompt starts from a template in code (T-pose, whole figure, plain
-  background); the model fills in the subject and the spec's style line.
-- Forced tools: `submit_picture_prompt`, and `submit_look` (`ok`, `problems`).
-- Attempts for this route, with decision 5's rule on GLBs.
-- Tests with scripted hosts: a rejected picture is redrawn, a server failure
-  marks needs work and the run goes on, a model that can't see skips the looks.
+- `model_generation/picture.rs`: write the prompt, draw, look, make, clean, look.
+  `build_entry` chooses the route per entry; the code route is unchanged.
+- The prompt's pose, framing and light are code's, and the spec's style line goes
+  at the end. The model only describes the subject, and without an answer the
+  spec's description is used.
+- Forced tools `submit_picture_prompt` and `submit_look`, on the creation model.
+- A look that fails is no opinion, and a warning says nobody looked.
+- A picture turned down three times is still used. The model is then marked as
+  needing work, which is more use than no model.
+- A server that fails doesn't count against the picture: the next pass keeps it.
+- An attempt's folder has its picture, sheet, problems and `made.json` (prompt,
+  seeds, servers). No GLB: the best one is the entry's own file.
+- Both servers are asked before any work, and only for a run that needs them.
+- An entry with clips gets no clips yet, and the report says so
+  (`animate::leave_unanimated`, until phase 7).
 
 ### Phase 6 — Rig and bend
 
