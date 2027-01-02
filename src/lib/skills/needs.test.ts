@@ -62,6 +62,26 @@ describe('unmetNeed', () => {
 		expect(unmetNeed(['video', 'video-gen'])).toBeNull();
 		updateSettings({ videoModels: [] });
 	});
+
+	it('needs a model that makes 3D models, not one that only rigs them', () => {
+		const entry = {
+			id: 'a',
+			name: 'a',
+			renamed: false,
+			backend: 'llama-toolchest' as const,
+			url: 'http://box:3000',
+			keyId: null,
+			model: 'a',
+			options: {},
+			caps: null,
+			capsAt: null
+		};
+		updateSettings({ rigModels: [entry] });
+		expect(unmetNeed(['3d-gen'])).toBe('Needs a 3D model maker: Settings → 3D generation.');
+		updateSettings({ model3dModels: [entry] });
+		expect(unmetNeed(['3d-gen'])).toBeNull();
+		updateSettings({ model3dModels: [], rigModels: [] });
+	});
 });
 
 describe('needsNotes', () => {

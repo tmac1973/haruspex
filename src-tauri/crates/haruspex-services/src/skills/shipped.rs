@@ -357,6 +357,7 @@ mod tests {
             "make-sequence",
             "watch-github-issues",
             "graphics-techniques",
+            "image-to-3d",
         ] {
             assert!(skills.contains_key(name), "{name} isn't shipped");
         }

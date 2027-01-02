@@ -252,6 +252,7 @@ fn is_met(need: SkillNeed, db: &InstanceDb, user: &UserDb) -> bool {
         SkillNeed::Image => !enabled_entries(db, "imageModels").is_empty(),
         SkillNeed::Music => !enabled_entries(db, "musicModels").is_empty(),
         SkillNeed::VideoGen => !enabled_entries(db, "videoModels").is_empty(),
+        SkillNeed::Model3dGen => !enabled_entries(db, "model3dModels").is_empty(),
         SkillNeed::Video => !families_switched_off(db, Some(user)).contains(&"video"),
     }
 }
@@ -851,6 +852,7 @@ pub(crate) mod tests {
         f.user_skill("sing", "haruspex-needs: music", "b");
         f.user_skill("cut", "haruspex-needs: video", "b");
         f.user_skill("film", "haruspex-needs: video-gen image", "b");
+        f.user_skill("sculpt", "haruspex-needs: 3d-gen", "b");
         assert!(names(&f.turn(true)).is_empty());
         assert!(f.turn(true).load("draw").is_err());
 
@@ -867,6 +869,11 @@ pub(crate) mod tests {
         save(&f.db, "videoModels", json!([{ "name": "v" }]));
         save(&f.db, "videoEditingEnabled", json!(true));
         assert_eq!(names(&f.turn(true)), ["cut", "draw", "film", "sing"]);
+        // A rigging model alone makes no models.
+        save(&f.db, "rigModels", json!([{ "name": "r" }]));
+        assert!(!names(&f.turn(true)).contains(&"sculpt"));
+        save(&f.db, "model3dModels", json!([{ "name": "t" }]));
+        assert!(names(&f.turn(true)).contains(&"sculpt"));
         let text = f.turn(true).load("draw").unwrap();
         assert!(
             text.contains("Set up now:\n- a: draws; not probed yet"),

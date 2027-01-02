@@ -32,7 +32,7 @@ pub enum SkillSource {
 }
 
 /// Something a skill needs set up before it can do its work, named in
-/// `metadata.haruspex-needs` (`image`, `music`, `video`, `video-gen`,
+/// `metadata.haruspex-needs` (`image`, `music`, `video`, `video-gen`, `3d-gen`,
 /// separated by commas or spaces). A skill whose need is off is hidden from the
 /// `/` menu and from the model, so a turn never carries one it can't run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -48,6 +48,9 @@ pub enum SkillNeed {
     /// A video model (Settings → Video generation).
     #[serde(rename = "video-gen")]
     VideoGen,
+    /// A model that makes 3D models (Settings → 3D generation).
+    #[serde(rename = "3d-gen")]
+    Model3dGen,
 }
 
 /// The needs a skill names, and a warning for each word that isn't one.
@@ -68,10 +71,11 @@ pub fn needs_of(
             "music" => SkillNeed::Music,
             "video" => SkillNeed::Video,
             "video-gen" => SkillNeed::VideoGen,
+            "3d-gen" => SkillNeed::Model3dGen,
             _ => {
                 warnings.push(format!(
                     "metadata \"haruspex-needs\" names \"{word}\", which is not image, music, \
-                     video or video-gen; ignored"
+                     video, video-gen or 3d-gen; ignored"
                 ));
                 continue;
             }
@@ -404,14 +408,15 @@ mod tests {
             std::collections::BTreeMap::from([("haruspex-needs".to_string(), v.to_string())])
         };
         assert_eq!(needs_of(&Default::default()), (vec![], vec![]));
-        let (needs, warnings) = needs_of(&meta("image, Music video image video-gen"));
+        let (needs, warnings) = needs_of(&meta("image, Music video image video-gen 3d-gen"));
         assert_eq!(
             needs,
             vec![
                 SkillNeed::Image,
                 SkillNeed::Music,
                 SkillNeed::Video,
-                SkillNeed::VideoGen
+                SkillNeed::VideoGen,
+                SkillNeed::Model3dGen
             ]
         );
         assert!(warnings.is_empty());

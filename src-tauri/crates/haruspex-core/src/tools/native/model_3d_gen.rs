@@ -39,8 +39,9 @@ pub fn generate_definition() -> (ToolDefinition, ToolMeta) {
         GENERATE_3D_MODEL,
         "Turn one picture of an object into a textured 3D model, a .glb file in the project. \
          There is no text prompt: make or find the picture first. Use a picture of the whole \
-         object and nothing else, on a plain background. Keep weapons and other held items out \
-         of a character's picture, and make each as a model of its own. The model comes back \
+         object and nothing else, on a plain background. A character that will be rigged \
+         stands in it with the arms stretched out level with the shoulders. Keep weapons and \
+         other held items out of a character's picture, and make each as a model of its own. The model comes back \
          about 1 m in its largest direction and centred on the origin: set its real height and \
          put it on the floor with check_3d, when you have it. It takes from a minute to half an \
          hour. When your next step needs the file, call it without background and it waits for \

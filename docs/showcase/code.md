@@ -413,6 +413,25 @@ The agent calls `generate_3d_model`, sets the height and puts the feet on the fl
 
 Read more: 3d-generation, 3d-helper, viewers
 
+## Go from a sentence to an animated character
+
+Describe a character, and the `image-to-3d` skill takes the agent from a drawing to a rigged model with clips, looking at each step before the next. The hammer becomes a model of its own, to attach to the hand.
+
+Tab: Code
+Required settings: Settings → Image generation → an image model, Settings → 3D generation → 3D models and Rigging models (a llama-toolchest with TRELLIS.2 and SkinTokens), and Settings → Code → Helpers → 3D
+
+Prompt:
+
+> Make an ogre blacksmith with a big hammer for this Godot game, about 2.3 m tall, with an idle and a wave. Save under assets/.
+
+Example output:
+
+The agent draws the ogre with its arms out and its hands empty, turns the picture into a model of about 15,000 triangles, scales it to 2.3 m, and rigs it with Godot bone names. It shows how the ogre bends, then writes `Idle` and `Wave` and looks at both moving. The hammer is drawn and modelled the same way, without a skeleton. It ends with the files, the seeds it used and how to attach the hammer to the hand bone.
+
+<!-- media: the drawing, the bend sheet, then the ogre waving in the 3D viewer -->
+
+Read more: 3d-generation, skills, viewers
+
 ## Build a sea with a boat on it
 
 Ask for water, fog or cloth in a 3D scene, and the agent starts from code that ships with Haruspex instead of writing the hard part from memory. It works for three.js, plain WebGL2 and Godot 4.
