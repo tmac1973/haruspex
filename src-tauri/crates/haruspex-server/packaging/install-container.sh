@@ -245,14 +245,42 @@ gateway=host-gateway
 # a host entry means nothing for one. Elsewhere on the network that works by
 # itself. This computer's own address doesn't under rootless Podman, which gives
 # the container that very address: there it gets another.
-toolchest_name="$toolchest_host" own_network=""
+#
+# With a name for each app, the apps' names come from a DNS wildcard that leads
+# to this computer's own address too, and a host entry can't be a wildcard.
+on_this_computer() { ip -4 -o addr show 2>/dev/null | grep -F " inet $1/" >/dev/null; }
+pasta=""
+[ -z "$toolchest_host" ] || [ "$engine" != podman ] || pasta="$(podman info --format '{{.Host.Pasta.Executable}}' 2>/dev/null || true)"
+use_own_network() {
+    # IPv4 only, as the server is: pasta would take this computer's IPv6
+    # connections to the port too, and https://localhost would fail.
+    own_network="pasta:-4,-a,10.0.2.100,-n,24,-g,10.0.2.2"
+    # Podman's stand-in for the host's address leads nowhere from an address
+    # like this. Without it, host-gateway and host.containers.internal are the
+    # host's real one. An older pasta has neither the stand-in nor the option.
+    if [ -n "$pasta" ] && "$pasta" --help 2>&1 | grep -e --map-guest-addr >/dev/null; then
+        own_network="$own_network,--map-guest-addr,none"
+    fi
+}
+toolchest_name="$toolchest_host" own_network="" app_name=""
 case "$toolchest_host" in
-*[!0-9.]*) ;;
+*[!0-9.]*)
+    # Any name will do for the wildcard. An App Toolchest with a port for each
+    # app has none, and one on another computer leads there.
+    app_name="haruspex-check-preview.$toolchest_host"
+    address="$(timeout 5 getent ahostsv4 "$app_name" 2>/dev/null | awk 'NR == 1 { print $1 }' || true)"
+    case "$address" in
+    "" | 127.*) app_name="" ;;
+    *) on_this_computer "$address" || app_name="" ;;
+    esac
+    if [ -n "$app_name" ] && [ -n "$pasta" ] && [ "$(id -u)" != 0 ]; then
+        use_own_network
+    fi
+    ;;
 ?*)
     toolchest_name=""
-    if [ "$engine" = podman ] && [ "$(id -u)" != 0 ] &&
-        ip -4 -o addr show 2>/dev/null | grep -qF " inet $toolchest_host/"; then
-        own_network="pasta:-a,10.0.2.100,-n,24,-g,10.0.2.2"
+    if [ "$engine" = podman ] && [ "$(id -u)" != 0 ] && on_this_computer "$toolchest_host"; then
+        use_own_network
     fi
     ;;
 esac
@@ -305,7 +333,7 @@ EOF
     fi
     if [ -n "$own_network" ]; then
         cat <<EOF
-    # An address of its own, so that the host's leads to App Toolchest.
+    # An address of its own, so that the host's leads to App Toolchest and its apps.
     network_mode: '$own_network'
 EOF
     fi
@@ -481,21 +509,22 @@ fi
 say "Starting the server"
 "${compose[@]}" up -d
 
-# Whether something answers at App Toolchest's address from inside the
-# container, which has no curl. Who it is gets looked at in Settings.
-reaches_toolchest() {
+# Whether something answers at App Toolchest's port under a name, its own or an
+# app's, from inside the container, which has no curl. Who it is gets looked at
+# in Settings.
+reaches() {
     local i port="${app_toolchest##*:}"
     case "$port" in
     //*) case "$app_toolchest" in https:*) port=443 ;; *) port=80 ;; esac ;;
     esac
     for i in 1 2 3 4 5; do
-        "$engine" exec haruspex timeout 3 bash -c ': <>"/dev/tcp/$1/$2"' _ "$toolchest_host" "$port" 2>/dev/null && return 0
+        "$engine" exec haruspex timeout 3 bash -c ': <>"/dev/tcp/$1/$2"' _ "$1" "$port" 2>/dev/null && return 0
         [ "$i" = 5 ] || sleep 1
     done
     return 1
 }
 if [ -n "$toolchest_host" ]; then
-    if ! reaches_toolchest && [ "$engine" = podman ]; then
+    if ! reaches "$toolchest_host" && [ "$engine" = podman ]; then
         # Podman's own name for the host has the address that works there.
         address="$(podman exec haruspex getent ahostsv4 host.containers.internal 2>/dev/null |
             awk 'NR == 1 { print $1 }' || true)"
@@ -506,8 +535,12 @@ if [ -n "$toolchest_host" ]; then
             "${compose[@]}" up -d
         fi
     fi
-    if reaches_toolchest; then
+    if reaches "$toolchest_host"; then
         say "The container reaches App Toolchest. Connect it in Settings → Code → App Toolchest: $app_toolchest"
+        if [ -n "$app_name" ] && ! reaches "$app_name"; then
+            warn "but it can't reach the apps' own names, such as $app_name, so agents can't open" \
+                "their previews; see docs/server.md (\"App Toolchest on the same computer\")."
+        fi
     else
         warn "the container can't reach App Toolchest at $app_toolchest. Check that it runs and that" \
             "this computer's firewall lets containers in; see docs/server.md" \

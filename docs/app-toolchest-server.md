@@ -73,7 +73,10 @@ computer it runs on.
 
 `install-container.sh` does that. It notices an App Toolchest on the same
 computer, suggests its address and checks afterwards that the container gets
-through. If haruspex-server is already installed, run the script again with
+through, to App Toolchest and to the apps' own names. Set up the DNS wildcard
+from step 1 first: under rootless Podman the script looks for it, and gives the
+container an internal address of its own so that agents can open the apps'
+previews. If haruspex-server is already installed, run the script again with
 its folder:
 
 ```bash
@@ -227,6 +230,7 @@ and their data; haruspex-server has the record of whose they are. Back up both:
 | "answers, but the server behind it doesn't"                          | Its web server runs and App Toolchest doesn't. `systemctl --user status app-toolchest` on that machine says why.                                                          |
 | **Offline**                                                          | Start App Toolchest, then click **Check again**.                                                                                                                          |
 | The app's address isn't found, though App Toolchest's own page opens | The DNS entry covers only the name itself. It needs the wildcard.                                                                                                         |
+| Previews open in your browser, but an agent's connection is refused  | Under rootless Podman, get the newest `install-container.sh` and run it again with the same folder.                                                                       |
 | The browser warns about the preview                                  | That device doesn't trust the certificate yet.                                                                                                                            |
 | Someone isn't offered **Deploy to**                                  | Tick **May deploy** for them. In a new project it shows once they have chosen a projects folder.                                                                          |
 | "This server can't run git in its sandbox"                           | The container lacks an option the sandbox needs, on Fedora and RHEL the one for SELinux. Run `install-container.sh` again, or see [The sandbox](./server.md#the-sandbox). |
