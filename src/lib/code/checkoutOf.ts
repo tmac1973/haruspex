@@ -3,7 +3,7 @@
  * folder whose `origin` is it. Home's Work on this and the GitHub requests
  * job's editor both start from it.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { listCodeSessions } from '#lib/code/db.ts';
 
 /** The newest saved Code session's folder that is a checkout of `repo`, or null. */
@@ -18,5 +18,5 @@ export async function checkoutOf(repo: string): Promise<string | null> {
 				.map((s) => s.root)
 		)
 	];
-	return invoke<string | null>('code_checkout_find', { repo, roots });
+	return rpc.code_checkout_find({ repo, roots });
 }

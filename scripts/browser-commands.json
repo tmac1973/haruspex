@@ -1,0 +1,303 @@
+{
+	"folders": [
+		{
+			"why": "The window's own turn tools. A browser's turns run core's.",
+			"paths": ["src/lib/agent/tools/"]
+		},
+		{
+			"why": "Peers, the window's link to other computers. A browser has none.",
+			"paths": ["src/lib/peers/"]
+		},
+		{
+			"why": "The window's side of core: tools it lends a turn, and its test driver.",
+			"paths": ["src/lib/delegates/", "src/lib/engine/"]
+		},
+		{
+			"why": "Windows a browser has no page for.",
+			"paths": ["src/routes/editor/", "src/routes/preview/", "src/routes/print/"]
+		}
+	],
+	"files": [
+		{
+			"why": "Behind isTauriRuntime(), hasSaveDialog() or a control only the window shows.",
+			"calls": {
+				"src/lib/agent/jobs/types/backup/Editor.svelte": [
+					"backup_drive_probe",
+					"backup_drive_sign_in",
+					"backup_drive_sign_in_cancel",
+					"backup_s3_probe",
+					"backup_sftp_probe"
+				],
+				"src/lib/audio/conversation/desktopIo.ts": [
+					"tts_initialize",
+					"voice_conversation_hold",
+					"voice_conversation_hush",
+					"voice_conversation_resume",
+					"voice_conversation_say",
+					"voice_conversation_start",
+					"voice_conversation_stop",
+					"voice_turn_model_download",
+					"voice_turn_model_path"
+				],
+				"src/lib/audio/ttsControl.svelte.ts": [
+					"tts_initialize",
+					"tts_is_initialized",
+					"tts_is_playing",
+					"tts_stop_playback",
+					"tts_synthesize_and_play"
+				],
+				"src/lib/audio/voiceCapture.svelte.ts": [
+					"speech_to_text_ready",
+					"speech_to_text_transcribe",
+					"start_recording",
+					"stop_recording",
+					"voice_listen_hold",
+					"voice_listen_start",
+					"voice_listen_stop"
+				],
+				"src/lib/backup/jobs.ts": [
+					"backup_drive_list",
+					"backup_drive_restore_stage",
+					"backup_list",
+					"backup_s3_list",
+					"backup_s3_restore_stage",
+					"backup_sftp_list",
+					"backup_sftp_restore_stage"
+				],
+				"src/lib/backup/restore.ts": [
+					"backup_inspect",
+					"backup_restore_outcome",
+					"backup_restore_stage"
+				],
+				"src/lib/code/claims.ts": [
+					"code_session_claim",
+					"code_session_open_ids",
+					"code_session_release"
+				],
+				"src/lib/code/folders.ts": [
+					"code_lease_release",
+					"code_lease_take",
+					"code_notice_record",
+					"code_notices_take",
+					"code_session_open_ids"
+				],
+				"src/lib/components/AudioPlayer.svelte": ["audio_save_as"],
+				"src/lib/components/ScreenCaptureButton.svelte": ["capture_screen"],
+				"src/lib/components/VideoPlayer.svelte": ["audio_save_as"],
+				"src/lib/components/WorkingDirButton.svelte": ["folder_open"],
+				"src/lib/components/code/CodeSessionHeader.svelte": ["folder_open"],
+				"src/lib/components/jobs/JobRunStats.svelte": ["save_export_file"],
+				"src/lib/components/settings/BackgroundSetting.svelte": ["background_get"],
+				"src/lib/components/settings/ConversationVoiceSection.svelte": [
+					"pocket_tts_cloning_model_add"
+				],
+				"src/lib/components/settings/FeedbackSection.svelte": ["agent_feedback_dir", "folder_open"],
+				"src/lib/components/settings/ImageEntryEditor.svelte": ["image_store_bytes"],
+				"src/lib/components/settings/SavedVoicesSection.svelte": [
+					"voice_add_file",
+					"voice_read_bytes"
+				],
+				"src/lib/components/settings/SearchSection.svelte": ["detect_browser"],
+				"src/lib/components/settings/SkillsSection.svelte": ["folder_open", "skills_user_dir"],
+				"src/lib/components/settings/VideoEditingSection.svelte": [
+					"whisper_video_model_delete",
+					"whisper_video_model_download"
+				],
+				"src/lib/components/shell/ShellPane.svelte": [
+					"clipboard_read_primary",
+					"clipboard_read_text"
+				],
+				"src/lib/debugLog.ts": ["debug_log_append", "debug_log_file_path"],
+				"src/lib/email/parts.ts": ["email_part_stage"],
+				"src/lib/feedback.ts": ["save_export_file"],
+				"src/lib/image/bytes.ts": ["image_read_bytes", "image_transparent_fraction"],
+				"src/lib/images/save.ts": ["image_save_as", "image_store_bytes"],
+				"src/lib/media/playable.ts": ["audio_read_bytes"],
+				"src/lib/notebooks/export.ts": ["fs_write_xlsx", "notebook_export_bytes"],
+				"src/lib/persist.ts": ["webview_store_load", "webview_store_seed", "webview_store_set"],
+				"src/lib/preview/open.ts": ["preview_serve"],
+				"src/lib/reportIssue.ts": ["feedback_save_download", "folder_open"],
+				"src/lib/share/print.ts": ["print_open"],
+				"src/lib/stores/apiKeySecrets.ts": ["secret_get"],
+				"src/lib/stores/remoteSecrets.ts": ["secret_get"],
+				"src/lib/utils/imageDrop.ts": ["read_dropped_image"],
+				"src/lib/utils/openInBrowser.ts": ["open_url"]
+			}
+		},
+		{
+			"why": "A browser can get here and the command is missing: open work, see issue #2267.",
+			"calls": {
+				"src/lib/components/ArtifactFrame.svelte": ["artifact_register"],
+				"src/lib/components/settings/McpSetupWizard.svelte": ["mcp_place_setup_file"],
+				"src/lib/stores/mcpAddon.ts": ["mcp_install_addon"],
+				"src/lib/stores/mcpOwnApp.ts": [
+					"mcp_remote_clear_own_app",
+					"mcp_remote_own_app",
+					"mcp_remote_set_own_app"
+				],
+				"src/lib/stores/mcpUpdate.svelte.ts": ["mcp_existing_dirs", "mcp_install_addon"],
+				"src/lib/stores/setup.svelte.ts": [
+					"import_model",
+					"models_wizard_mtp",
+					"recommended_context_size",
+					"start_server"
+				]
+			}
+		},
+		{
+			"why": "Here before this check was. Taken as the window's from reading for issue #2267, not traced one by one: move a row up once you have.",
+			"calls": {
+				"src/lib/agent/inferenceQueue.svelte.ts": [
+					"inference_acquire",
+					"inference_cancel",
+					"inference_heartbeat",
+					"inference_queue_snapshot",
+					"inference_release",
+					"inference_release_window"
+				],
+				"src/lib/agent/jobs/types/email-research/watch.svelte.ts": ["email_watch_set"],
+				"src/lib/agent/pdfRender.ts": ["fs_read_pdf_bytes"],
+				"src/lib/agent/scratch.ts": ["agent_scratch_root"],
+				"src/lib/appWindow.ts": ["app_window_open"],
+				"src/lib/audio/rehydrate.ts": ["audio_rehydrate"],
+				"src/lib/audio/speak.ts": [
+					"audio_stretch",
+					"speech_server_synthesize",
+					"tts_synthesize_to_cache"
+				],
+				"src/lib/camera/captioner.ts": [
+					"camera_event_set_caption",
+					"camera_event_set_judgement",
+					"camera_events_pending"
+				],
+				"src/lib/camera/judge.ts": ["camera_event_hour_counts"],
+				"src/lib/camera/roomCheck.ts": ["camera_room_event_add", "camera_room_shot"],
+				"src/lib/camera/watchSync.ts": ["camera_watch_set"],
+				"src/lib/code/checkpoints.ts": ["code_checkpoint_after", "code_checkpoint_before"],
+				"src/lib/code/db.ts": ["code_folder_exists", "code_resolve_folder", "code_wsl_distros"],
+				"src/lib/code/powershell.ts": ["code_powershell"],
+				"src/lib/code/pr.svelte.ts": ["code_pr_fix_ended", "code_pr_take_fix"],
+				"src/lib/code/stepImages.ts": ["image_store_bytes"],
+				"src/lib/code/subtaskGit.ts": [
+					"code_subtask_apply",
+					"code_subtask_worktree_create",
+					"code_subtask_worktree_diff",
+					"code_subtask_worktree_discard",
+					"code_subtask_worktrees_discard_session"
+				],
+				"src/lib/comfyui/client.ts": ["comfy_cancel", "comfy_subscribe"],
+				"src/lib/components/AppUpdateBadge.svelte": [
+					"app_update_check",
+					"app_update_install",
+					"app_update_package_manager"
+				],
+				"src/lib/components/FileTree.svelte": ["editor_list_files"],
+				"src/lib/components/VideoViewer.svelte": ["video_probe_file"],
+				"src/lib/editor/io.ts": ["editor_read_file", "editor_save_file", "editor_unwatch_file"],
+				"src/lib/editor/openFiles.ts": ["editor_list_files"],
+				"src/lib/editor/viewerFile.ts": ["fs_read_bytes"],
+				"src/lib/harnessFeedback/report.ts": ["agent_feedback_append"],
+				"src/lib/harnessFeedback/reports.ts": ["agent_feedback_export", "folder_open"],
+				"src/lib/image/comfyui/backend.ts": ["fs_read_text_absolute"],
+				"src/lib/image/forTool.ts": ["image_result_check"],
+				"src/lib/image/keys.ts": ["secret_get"],
+				"src/lib/image/lemonade/options.ts": ["lemonade_sdcpp_args"],
+				"src/lib/image/local/backend.ts": [
+					"image_engine_request",
+					"image_engine_start",
+					"image_engine_upscale",
+					"image_models",
+					"image_upscaler"
+				],
+				"src/lib/image/openaiImages.ts": ["image_read_rgb"],
+				"src/lib/image/openrouter/backend.ts": ["image_fit_cover"],
+				"src/lib/image/sdcpp.ts": ["image_clear_canvas", "image_seam_finish", "image_seam_inputs"],
+				"src/lib/images/resolve.svelte.ts": ["image_resolve", "image_sweep"],
+				"src/lib/inference/localServerKey.ts": ["get_llama_api_key"],
+				"src/lib/inference/rpcTransport.ts": [
+					"inference_complete",
+					"inference_stream_cancel",
+					"inference_stream_start"
+				],
+				"src/lib/media/mediaRoot.ts": ["media_root_register", "media_root_release", "media_url"],
+				"src/lib/music/ace/backend.ts": ["audio_store_url"],
+				"src/lib/notebooks/api.ts": [
+					"notebook_file_from_image",
+					"notebook_file_open",
+					"notebook_file_path",
+					"notebook_file_save_as",
+					"notebook_file_store",
+					"notebook_file_store_agent",
+					"notebook_file_store_path"
+				],
+				"src/lib/notebooks/backend.svelte.ts": ["peer_image"],
+				"src/lib/notebooks/backup.ts": [
+					"notebook_backup_create",
+					"notebook_backup_inspect",
+					"notebook_backup_restore"
+				],
+				"src/lib/notebooks/chatFolder.ts": ["notebook_work_dir"],
+				"src/lib/notebooks/droppedFiles.ts": [
+					"fs_read_docx",
+					"fs_read_pdf",
+					"fs_read_text",
+					"fs_read_xlsx"
+				],
+				"src/lib/notebooks/files.ts": ["notebook_export_bytes"],
+				"src/lib/notebooks/import.ts": ["notebook_import_text", "notebook_import_xlsx"],
+				"src/lib/rerank.ts": ["rerank_run"],
+				"src/lib/sandbox/hiddenFrame.ts": ["artifact_register"],
+				"src/lib/sandbox/lint.ts": ["lint_python_source"],
+				"src/lib/sandbox/windowJudge.ts": ["model_judge_reply"],
+				"src/lib/shell/backgroundMemory.ts": ["fs_read_text_absolute", "shell_memory_status"],
+				"src/lib/shell/backgroundWatch.ts": ["fs_read_text_absolute"],
+				"src/lib/shell/boundary.ts": ["app_protected_targets"],
+				"src/lib/shell/captureRegion.ts": ["capture_region_finish", "capture_region_start"],
+				"src/lib/shell/captureWindow.ts": [
+					"capture_window",
+					"capture_window_click",
+					"capture_windows_list"
+				],
+				"src/lib/shell/windows.ts": ["shell_stash_chat", "shell_stash_scrollback"],
+				"src/lib/slides/images.ts": ["fs_read_bytes"],
+				"src/lib/slides/preview.ts": ["slides_preview_pdf"],
+				"src/lib/stores/coreEventBridge.svelte.ts": ["browser_prompts_open"],
+				"src/lib/stores/llamaServer.svelte.ts": [
+					"get_cpu_fallback_state",
+					"start_server",
+					"stop_server",
+					"tts_initialize"
+				],
+				"src/lib/stores/mcpServers.svelte.ts": [
+					"mcp_connect_remote_server",
+					"mcp_probe_companion",
+					"mcp_remote_sign_in"
+				],
+				"src/lib/stores/mcpUpdate.svelte.ts": [
+					"mcp_calls_in_flight",
+					"mcp_update_commit",
+					"mcp_update_recover",
+					"mcp_update_rollback",
+					"mcp_update_stage",
+					"mcp_update_swap"
+				],
+				"src/lib/tasks/runner.svelte.ts": ["task_update"],
+				"src/lib/toolchest/kind.ts": ["audio_store_url"],
+				"src/lib/utils/pendingAudio.svelte.ts": ["audio_store_dropped"],
+				"src/lib/video/transcriptModel.svelte.ts": [
+					"editor_read_file",
+					"editor_save_file",
+					"editor_unwatch_file",
+					"video_transcribe",
+					"video_transcript_for"
+				],
+				"src/lib/videogen/clip.ts": ["video_probe_cached"],
+				"src/lib/videogen/comfyui/backend.ts": ["audio_store_url"],
+				"src/lib/videogen/openrouter/backend.ts": ["audio_store_bytes"],
+				"src/lib/videogen/toolchest/backend.ts": ["video_cache_webm"],
+				"src/routes/+layout.svelte": ["has_any_model"],
+				"src/routes/setup/+page.svelte": ["has_any_model"]
+			}
+		}
+	]
+}

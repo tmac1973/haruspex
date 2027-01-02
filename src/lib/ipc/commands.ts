@@ -342,6 +342,7 @@ export const IPC = {
 	fs_list_dir_absolute: 'fs_list_dir_absolute',
 	fs_move_in_workdir: 'fs_move_in_workdir',
 	fs_path_exists: 'fs_path_exists',
+	fs_picture_base64: 'fs_picture_base64',
 	fs_read_bytes: 'fs_read_bytes',
 	fs_read_bytes_absolute: 'fs_read_bytes_absolute',
 	fs_read_docx: 'fs_read_docx',

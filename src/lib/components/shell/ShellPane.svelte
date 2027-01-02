@@ -3,7 +3,7 @@
 	import { logDebug } from '#lib/debugLog.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { isNarrowScreen } from '#lib/utils/narrowScreen.ts';
-	import { callRpc } from '#lib/ipc/transport.ts';
+	import { callRpc, isRemoteBrowser } from '#lib/ipc/transport.ts';
 	import { writeToPty } from '#lib/shell/ptyWrite.ts';
 	import { onMount, onDestroy } from 'svelte';
 	import Terminal, { type TerminalHandle } from '#lib/components/shell/Terminal.svelte';
@@ -58,6 +58,26 @@
 		}
 	}
 
+	// A browser's own pastes (Ctrl+Shift+V, ⌘V, a middle click where the system
+	// has one) reach xterm as paste events, so there only the menu's Paste
+	// reads the clipboard. `clipboard_read_*` read this computer's, which isn't
+	// the one the person is at.
+	const inBrowser = isRemoteBrowser();
+	const isMac = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac');
+
+	/** The browser's clipboard, or null with the way to paste without it. */
+	async function readBrowserClipboard(): Promise<string | null> {
+		try {
+			return await navigator.clipboard.readText();
+		} catch (e) {
+			logDebug('shell', 'clipboard.readText failed', { error: errMessage(e) });
+			copyFeedback = `Press ${isMac ? '⌘V' : 'Ctrl+Shift+V'} to paste`;
+			setTimeout(() => (copyFeedback = null), 4000);
+			handle?.focus();
+			return null;
+		}
+	}
+
 	// Read the clipboard natively (Rust/arboard) rather than via
 	// navigator.clipboard.readText(), which is unreliable under WebKitGTK and
 	// often returns an empty string — the cause of paste working only
@@ -65,7 +85,9 @@
 	async function pasteFromClipboard(): Promise<boolean> {
 		if (!handle) return false;
 		try {
-			const text = await invoke<string>('clipboard_read_text');
+			const text = inBrowser
+				? await readBrowserClipboard()
+				: await invoke<string>('clipboard_read_text');
 			if (!text) return false;
 			handle.paste(text);
 			handle.focus();
@@ -102,7 +124,7 @@
 	let suppressPasteTimer: ReturnType<typeof setTimeout> | null = null;
 
 	function onTerminalMouseDown(event: MouseEvent) {
-		if (event.button !== 1) return; // middle button only
+		if (inBrowser || event.button !== 1) return; // middle button only
 		event.preventDefault();
 		suppressNativePaste = true;
 		if (suppressPasteTimer) clearTimeout(suppressPasteTimer);
@@ -165,7 +187,10 @@
 			run: () => void copySelectionToClipboard()
 		},
 		{
-			match: (e) => e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'KeyV',
+			// Left to the browser, which pastes without asking. On a Mac it
+			// doesn't know this one.
+			match: (e) =>
+				(!inBrowser || isMac) && e.ctrlKey && e.shiftKey && !e.altKey && e.code === 'KeyV',
 			run: () => void pasteFromClipboard()
 		}
 	];

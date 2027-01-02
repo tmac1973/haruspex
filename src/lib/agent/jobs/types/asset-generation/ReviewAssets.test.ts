@@ -42,9 +42,9 @@ beforeEach(() => {
 			invokeRouter(
 				{
 					fs_read_text_full: () => JSON.stringify(spec),
-					fs_read_bytes: (args) => {
+					fs_picture_base64: (args) => {
 						if (String(args?.relPath).includes('grass')) throw new Error('Not a file');
-						return [137, 80, 78, 71];
+						return 'iVBORw==';
 					},
 					fs_path_exists: true
 				},
@@ -139,7 +139,7 @@ describe('ReviewAssets', () => {
 			invokeRouter(
 				{
 					fs_read_text_full: () => JSON.stringify(withSet),
-					fs_read_bytes: () => [137, 80, 78, 71],
+					fs_picture_base64: () => 'iVBORw==',
 					fs_path_exists: true
 				},
 				undefined

@@ -27,13 +27,14 @@ use haruspex_core::http_api::{FolderArg, HostRpc, HostRpcAccess, HostRpcCaller, 
 use haruspex_core::settings::SettingsSection;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use haruspex_core::models::DownloadProgress;
 
 use super::integrations_rpc;
 use super::mcp_rpc;
+use super::project_files;
 use super::skills_rpc::{self, SkillsRpc};
 use super::staging;
 use crate::app_toolchest::apps;
@@ -570,6 +571,13 @@ struct SessionFileArgs {
 /// The most of one file a browser is sent: plenty to read, not a memory event.
 const MAX_FILE_CHARS: usize = 1_000_000;
 
+/// `code_checkout_find`.
+#[derive(Deserialize)]
+struct CheckoutFind {
+    repo: String,
+    roots: Vec<String>,
+}
+
 const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("voices_list", HostRpcAccess::Read),
     ("image_rehydrate_local", HostRpcAccess::Drive),
@@ -692,6 +700,7 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("get_active_model_path", HostRpcAccess::Read),
     ("get_models_dir", HostRpcAccess::Read),
     ("context_fit_ceiling", HostRpcAccess::Read),
+    ("models_ram_offload_context", HostRpcAccess::Read),
     ("hardware_detect", HostRpcAccess::Read),
     ("download_status", HostRpcAccess::Read),
     ("get_server_status", HostRpcAccess::Read),
@@ -782,6 +791,12 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     // The session's folder, for the browser's file list. A download goes to
     // `/api/v1/code-session/<id>/download`.
     ("code_session_list_files", HostRpcAccess::Read),
+    // The GitHub requests editor: whether a fix can run here, and opening
+    // folders to its sandbox, which on Windows asks the person at that
+    // computer. Home's Work on this looks for a checkout too.
+    ("command_sandbox_probe", HostRpcAccess::Read),
+    ("command_sandbox_grant_toolchains", HostRpcAccess::Admin),
+    ("code_checkout_find", HostRpcAccess::Drive),
     // New project in the New session dialog. Core has checked its folder
     // (`folder_arg`).
     ("code_project_create", HostRpcAccess::Drive),
@@ -839,10 +854,13 @@ impl HostRpc for EnvHostRpc {
     fn access(&self, cmd: &str) -> Option<HostRpcAccess> {
         let own = COMMANDS.iter().find(|(c, _)| *c == cmd).map(|(_, a)| *a);
         own.or_else(|| skills_rpc::access(cmd))
+            .or_else(|| project_files::access(cmd))
     }
 
     fn folder_arg(&self, cmd: &str) -> Option<FolderArg> {
-        folder_arg(cmd).or_else(|| skills_rpc::folder_arg(cmd))
+        folder_arg(cmd)
+            .or_else(|| skills_rpc::folder_arg(cmd))
+            .or_else(|| project_files::folder_arg(cmd))
     }
 
     fn call(&self, cmd: &str, args: Value, caller: HostRpcCaller) -> HostRpcFuture {
@@ -851,6 +869,9 @@ impl HostRpc for EnvHostRpc {
         Box::pin(async move {
             if skills_rpc::access(&cmd).is_some() {
                 return skills(&*env)?.call(&cmd, args, caller).await;
+            }
+            if project_files::access(&cmd).is_some() {
+                return project_files::call(&cmd, args, checked_folder(&caller)?).await;
             }
             call(env, &cmd, args, caller).await
         })
@@ -875,6 +896,31 @@ fn checked_folder(caller: &HostRpcCaller) -> Result<String, String> {
         .as_ref()
         .map(|f| f.to_string_lossy().into_owned())
         .ok_or_else(|| "That folder wasn't checked.".to_string())
+}
+
+/// The first of `roots` that is a checkout of `repo`, among those the caller
+/// may work in.
+async fn find_checkout(
+    env: &dyn HostRpcEnv,
+    caller: &HostRpcCaller,
+    a: CheckoutFind,
+) -> Result<Value, String> {
+    let held = match (env.workspaces(), caller.user_id.as_deref()) {
+        (Some(places), Some(id)) => places.roots_for(env.db(), id)?,
+        _ => None,
+    };
+    let data = env.data_dir()?;
+    tokio::task::spawn_blocking(move || to_json(checkout_among(a, &data, held.as_deref())))
+        .await
+        .map_err(|e| format!("The task stopped: {e}"))?
+}
+
+/// [`find_checkout`], for someone held to `held`. A folder they may not work
+/// in is passed over, so the answer never says what is in it.
+fn checkout_among(a: CheckoutFind, data: &Path, held: Option<&[PathBuf]>) -> Option<String> {
+    let mut roots = a.roots;
+    roots.retain(|r| check_folder(r, data, held).is_ok());
+    crate::code::checkout::find(&a.repo, &roots)
 }
 
 /// Only folders of this computer's own are checked for a browser.
@@ -1584,6 +1630,22 @@ async fn call(
                 a.kv_cache_quant,
             ))
         }
+        "models_ram_offload_context" => {
+            let a: ContextFit = parse(args)?;
+            to_json(crate::models::models_ram_offload_context(
+                &a.model_id,
+                a.vram_mb,
+                a.mtp,
+                a.mmproj_on_cpu,
+                a.parallel,
+                a.kv_cache_quant,
+            ))
+        }
+        "command_sandbox_probe" => to_json(crate::command_sandbox::command_sandbox_probe().await),
+        "command_sandbox_grant_toolchains" => {
+            to_json(crate::command_sandbox::command_sandbox_grant_toolchains().await?)
+        }
+        "code_checkout_find" => find_checkout(e, &caller, parse(args)?).await,
         "search_browser_version" => to_json(search_browser_version(db).await),
         "hardware_detect" => to_json(crate::hardware::detect(&e.engine_host().sidecars).await),
         "download_status" => to_json(crate::models::download_status(e.models())),
@@ -2316,6 +2378,45 @@ mod tests {
         let outside = preview_serve(&preview, &user, Some("u1"), &args(&id, "../x.html"));
         assert!(outside.unwrap_err().starts_with("Not inside"));
         assert!(COMMANDS.contains(&("preview_serve", HostRpcAccess::Drive)));
+    }
+
+    #[test]
+    fn a_checkout_is_looked_for_only_in_the_callers_own_folders() {
+        let base = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let clone = |name: &str| {
+            let dir = base.path().join(name).join("repo");
+            std::fs::create_dir_all(dir.join(".git")).unwrap();
+            let config = "[remote \"origin\"]\n\turl = https://github.com/o/r.git\n";
+            std::fs::write(dir.join(".git/config"), config).unwrap();
+            dir.to_string_lossy().into_owned()
+        };
+        let (anns, bobs) = (clone("ann"), clone("bob"));
+        let find = |roots: &[&String], held: Option<&[PathBuf]>| {
+            let a = CheckoutFind {
+                repo: "o/r".into(),
+                roots: roots.iter().map(|r| r.to_string()).collect(),
+            };
+            checkout_among(a, data.path(), held)
+        };
+        let bob = [base.path().join("bob")];
+        assert_eq!(find(&[&anns, &bobs], Some(&bob)), Some(bobs.clone()));
+        assert_eq!(find(&[&anns], Some(&bob)), None);
+        // An admin, and the desktop.
+        assert_eq!(find(&[&anns, &bobs], None), Some(anns.clone()));
+    }
+
+    #[test]
+    fn a_page_reaches_a_jobs_files_only_through_a_checked_folder() {
+        for (cmd, access) in project_files::COMMANDS {
+            assert_eq!(*access, HostRpcAccess::Drive, "{cmd}");
+            let folder = project_files::folder_arg(cmd);
+            assert!(matches!(folder, Some(FolderArg::At("workdir"))), "{cmd}");
+            assert!(!COMMANDS.iter().any(|(c, _)| c == cmd), "{cmd}");
+        }
+        // Opening folders to the sandbox is an administrator's to do.
+        let grant = ("command_sandbox_grant_toolchains", HostRpcAccess::Admin);
+        assert!(COMMANDS.contains(&grant));
     }
 
     /// Any program that answers `--version` like Chromium will do.

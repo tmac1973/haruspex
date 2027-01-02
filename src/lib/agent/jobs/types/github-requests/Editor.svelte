@@ -1,7 +1,7 @@
 <script lang="ts">
 	// GitHub requests' section of the job editor (see JobTypeEditorProps),
 	// also the body of Home's Add card form for GitHub requests.
-	import { invoke } from '@tauri-apps/api/core';
+	import { errMessage } from '#lib/utils/error.ts';
 	import type { SandboxProbe } from '#lib/ipc/gen/SandboxProbe.ts';
 	import { rpc } from '#lib/ipc/rpc.ts';
 	import Tooltip from '#lib/components/Tooltip.svelte';
@@ -31,7 +31,8 @@
 		blocked = p?.blocked ?? [];
 	}
 	$effect(() => {
-		void invoke<SandboxProbe | null>('command_sandbox_probe')
+		void rpc
+			.command_sandbox_probe()
 			.then(show)
 			.catch(() => {});
 	});
@@ -41,7 +42,7 @@
 		try {
 			show(await rpc.command_sandbox_grant_toolchains());
 		} catch (e) {
-			grantError = String(e);
+			grantError = errMessage(e);
 		} finally {
 			granting = false;
 		}

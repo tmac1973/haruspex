@@ -1133,7 +1133,8 @@ pub struct CodeWriteOverflowArgs {
     pub content: String,
 }
 
-/// Arguments for `fs_path_exists`, `fs_find_available_path`, `fs_read_text_full` and `fs_read_image`.
+/// Arguments for `fs_path_exists`, `fs_find_available_path`, `fs_read_text_full`,
+/// `fs_picture_base64` and `fs_read_image`.
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -1141,6 +1142,40 @@ pub struct CodeWriteOverflowArgs {
 pub struct FsWorkdirPathArgs {
     pub workdir: String,
     pub rel_path: String,
+}
+
+/// Arguments for `fs_write_text`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct FsWriteTextArgs {
+    pub workdir: String,
+    pub rel_path: String,
+    pub content: String,
+    #[ts(optional = nullable)]
+    pub overwrite: Option<bool>,
+}
+
+/// Arguments for `fs_move_in_workdir`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct FsMoveArgs {
+    pub workdir: String,
+    pub from_rel: String,
+    pub to_rel: String,
+}
+
+/// Arguments for `code_checkout_find`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct CheckoutFindArgs {
+    pub repo: String,
+    pub roots: Vec<String>,
 }
 
 /// Arguments for `fs_write_text_absolute`.
@@ -1880,7 +1915,9 @@ typed_commands! {
     audio_credit(AudioHashArgs) -> Option<haruspex_core::db::AudioCredit>;
     audio_score(AudioHashArgs) -> Option<String>;
     audio_job(AudioHashArgs) -> Option<haruspex_core::db::AudioJob>;
+    command_sandbox_probe() -> SandboxProbe;
     command_sandbox_grant_toolchains() -> SandboxProbe;
+    code_checkout_find(CheckoutFindArgs) -> Option<String>;
     generation_spend_record(GenerationSpendRecordArgs) -> GenerationSpend;
     generation_spend_adopt(GenerationSpendAdoptArgs) -> GenerationSpend;
     generation_spend_reset() -> GenerationSpend;
@@ -2097,6 +2134,9 @@ typed_commands! {
     fs_path_exists(FsWorkdirPathArgs) -> bool;
     fs_find_available_path(FsWorkdirPathArgs) -> String;
     fs_read_text_full(FsWorkdirPathArgs) -> String;
+    fs_picture_base64(FsWorkdirPathArgs) -> String;
+    fs_write_text(FsWriteTextArgs) -> ();
+    fs_move_in_workdir(FsMoveArgs) -> ();
     fs_read_image(FsWorkdirPathArgs) -> String;
     fs_write_text_absolute(FsWriteTextAbsoluteArgs) -> ();
     fs_edit_text_absolute(FsEditTextAbsoluteArgs) -> haruspex_services::fs_tools::fuzzy::EditResult;

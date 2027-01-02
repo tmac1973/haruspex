@@ -4,7 +4,6 @@
  * failed after writing it), and any other text stops the save.
  */
 import { rpc } from '#lib/ipc/rpc.ts';
-import { invoke } from '@tauri-apps/api/core';
 import { errMessage } from '#lib/utils/error.ts';
 
 /** Write `text` to `relPath` in `workingDir`; null when done, else what went wrong. */
@@ -20,7 +19,7 @@ export async function writeDraftSpec(
 			if (current === text) return null;
 			return `${relPath} already exists. Change the spec path, or move that file, to save this job.`;
 		}
-		await invoke('fs_write_text', {
+		await rpc.fs_write_text({
 			workdir: workingDir,
 			relPath,
 			content: text,

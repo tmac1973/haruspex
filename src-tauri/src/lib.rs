@@ -1537,6 +1537,7 @@ command_groups! {
         fs_tools::absolute::fs_edit_text_absolute,
         fs_tools::path::fs_list_dir,
         fs_tools::bytes::fs_read_bytes,
+        fs_tools::bytes::fs_picture_base64,
         fs_tools::bytes::fs_write_bytes,
         fs_tools::bytes::fs_move_in_workdir,
         fs_tools::text::fs_read_text,

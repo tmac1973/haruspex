@@ -1119,6 +1119,17 @@ account by its id, and the server uses it as it is saved.
 servers', ComfyUI's and the crash log cover what everyone did, so only an
 admin reads them, and only an admin clears a log or resets the stats.
 
+**A job's files.** Saving a proposed job with its spec, and **Review assets**,
+work on files in the job's folder (`owner/project_files.rs`). The folder is one
+the caller may work in. A page writes only `.json` files there, moves a file
+only into the `.history` folder beside it, and never names a hidden file or
+folder. Opening more folders to the command sandbox from the GitHub requests
+editor needs an administrator's device.
+
+`scripts/check-browser-commands.mjs` fails CI when the page calls a command
+nothing serves. `scripts/browser-commands.json` lists the calls only the
+desktop window makes.
+
 ## Move a user to another server
 
 `haruspex-server export-user NAME FILE` writes one person's data to a

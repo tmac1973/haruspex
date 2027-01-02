@@ -6,6 +6,11 @@ pub async fn fs_read_bytes(workdir: String, rel_path: String) -> Result<Vec<u8>,
 }
 
 #[tauri::command]
+pub async fn fs_picture_base64(workdir: String, rel_path: String) -> Result<String, String> {
+    haruspex_services::fs_tools::bytes::fs_picture_base64(workdir, rel_path).await
+}
+
+#[tauri::command]
 pub async fn fs_write_bytes(
     workdir: String,
     rel_path: String,

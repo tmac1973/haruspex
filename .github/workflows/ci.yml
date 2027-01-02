@@ -98,6 +98,11 @@ jobs:
       # calls may not rise above RAW_INVOKE_LIMIT.
       - name: Check IPC command names
         run: node scripts/check-ipc.mjs
+      # A page in a browser gets an answer only to the commands the server or
+      # Remote control serves: fails on a call to any other that
+      # scripts/browser-commands.json doesn't list as the window's.
+      - name: Check commands a browser can't call
+        run: node scripts/check-browser-commands.mjs
       # Ports/loopback are hand-synced across the IPC boundary (no codegen);
       # fail CI when src/lib/ports.ts and sidecar_util.rs disagree.
       - name: Check hand-synced constants
@@ -265,12 +270,14 @@ jobs:
         run: |
           node --test scripts/anthropic-prices.test.mjs
           node --test scripts/check-rust-cycles.test.mjs
+          node --test scripts/check-browser-commands.test.mjs
           node --test scripts/gen-ipc-rpc.test.mjs
           node --test scripts/updater-manifest.test.mjs
           node --test scripts/model-eval/prompts.test.mjs
           node --test scripts/model-eval/log.test.mjs
           node --test scripts/install-container.test.mjs
           node scripts/check-rust-cycles.mjs
+          node scripts/check-browser-commands.mjs
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml -p haruspex-core
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml -p haruspex-services

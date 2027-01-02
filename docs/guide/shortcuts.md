@@ -46,6 +46,8 @@ In a browser (Remote control), the zoom keys are the browser's own.
 | ↑ / ↓ | Step back and forward through the questions you asked in this tab |
 | Esc | Stop the assistant |
 
+In a browser, **Paste** in the terminal's right-click menu may ask to read your clipboard. Ctrl + Shift + V (⌘ + V on a Mac) doesn't ask.
+
 ## Code tab
 
 | Keys | What it does |
