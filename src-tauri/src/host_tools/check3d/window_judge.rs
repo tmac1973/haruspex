@@ -21,7 +21,7 @@ use async_trait::async_trait;
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::model_judge::{
     judge_input, verdict_of, JudgeError, ModelEntry, ModelFiles, ModelJudge, ModelJudgeHost,
-    ModelStage, ModelVerdict,
+    ModelSource, ModelStage, ModelVerdict,
 };
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
@@ -259,11 +259,12 @@ impl ModelJudge for WindowOrHeadlessJudge {
         entry: &ModelEntry,
         files: &ModelFiles,
         stage: ModelStage,
+        source: &ModelSource,
     ) -> Result<ModelVerdict, JudgeError> {
         if self.cancel.is_cancelled() {
             return Err(JudgeError::Cancelled);
         }
-        let input = judge_input(entry, files, stage);
+        let input = judge_input(entry, files, stage, source);
         let cwd = self.workdir.to_string_lossy();
         match self
             .window
@@ -276,7 +277,7 @@ impl ModelJudge for WindowOrHeadlessJudge {
             Err(WindowFailure::Gone) => {}
         }
         match &self.headless {
-            Some(headless) => headless.judge(entry, files, stage).await,
+            Some(headless) => headless.judge(entry, files, stage, source).await,
             None => Err(JudgeError::Failed(
                 "The 3D judge needs the Haruspex window open, or Chrome, Chromium or Edge installed."
                     .into(),
@@ -328,6 +329,7 @@ mod tests {
             _: &ModelEntry,
             _: &ModelFiles,
             _: ModelStage,
+            _: &ModelSource,
         ) -> Result<ModelVerdict, JudgeError> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Err(JudgeError::Failed("headless".into()))
@@ -402,7 +404,10 @@ mod tests {
             .unwrap();
         let (e, f) = entry();
         let answering = tokio::spawn(answer_when_sent(fake.clone(), window.clone(), verdict()));
-        let got = judge.judge(&e, &f, ModelStage::Create).await.unwrap();
+        let got = judge
+            .judge(&e, &f, ModelStage::Create, &ModelSource::Module)
+            .await
+            .unwrap();
         answering.await.unwrap();
         assert!(got.done);
         assert_eq!(counting.0.load(Ordering::SeqCst), 0);
@@ -419,7 +424,9 @@ mod tests {
             .model_judge(Path::new("/proj"), CancellationToken::new())
             .unwrap();
         let (e, f) = entry();
-        let _ = judge.judge(&e, &f, ModelStage::Create).await;
+        let _ = judge
+            .judge(&e, &f, ModelStage::Create, &ModelSource::Module)
+            .await;
         assert_eq!(counting.0.load(Ordering::SeqCst), 1);
         assert!(fake.sent.lock_or_recover().is_empty());
     }
@@ -442,7 +449,9 @@ mod tests {
                 window.detach();
             })
         };
-        let _ = judge.judge(&e, &f, ModelStage::Create).await;
+        let _ = judge
+            .judge(&e, &f, ModelStage::Create, &ModelSource::Module)
+            .await;
         closing.await.unwrap();
         assert_eq!(counting.0.load(Ordering::SeqCst), 1);
     }
@@ -470,7 +479,10 @@ mod tests {
             .unwrap();
         window.detach();
         let (e, f) = entry();
-        let err = judge.judge(&e, &f, ModelStage::Create).await.unwrap_err();
+        let err = judge
+            .judge(&e, &f, ModelStage::Create, &ModelSource::Module)
+            .await
+            .unwrap_err();
         assert!(
             matches!(&err, JudgeError::Failed(why) if why.contains("window open")),
             "{err:?}"
@@ -496,7 +508,10 @@ mod tests {
                 cancel.cancel();
             })
         };
-        let err = judge.judge(&e, &f, ModelStage::Create).await.unwrap_err();
+        let err = judge
+            .judge(&e, &f, ModelStage::Create, &ModelSource::Module)
+            .await
+            .unwrap_err();
         stopping.await.unwrap();
         assert!(matches!(err, JudgeError::Cancelled), "{err:?}");
         assert_eq!(fake.cancelled.lock_or_recover().len(), 1);
@@ -515,7 +530,9 @@ mod tests {
             .model_judge(Path::new("/proj"), CancellationToken::new())
             .unwrap();
         let (e, f) = entry();
-        let _ = judge.judge(&e, &f, ModelStage::Create).await;
+        let _ = judge
+            .judge(&e, &f, ModelStage::Create, &ModelSource::Module)
+            .await;
         assert_eq!(counting.0.load(Ordering::SeqCst), 1);
     }
 }

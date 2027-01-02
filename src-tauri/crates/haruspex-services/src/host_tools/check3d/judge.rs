@@ -22,7 +22,7 @@ use async_trait::async_trait;
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::model_judge::{
     judge_input, verdict_of, JudgeError, ModelEntry, ModelFiles, ModelJudge, ModelJudgeHost,
-    ModelStage, ModelVerdict,
+    ModelSource, ModelStage, ModelVerdict,
 };
 use serde_json::json;
 
@@ -164,11 +164,12 @@ impl ModelJudge for HeadlessModelJudge {
         entry: &ModelEntry,
         files: &ModelFiles,
         stage: ModelStage,
+        source: &ModelSource,
     ) -> Result<ModelVerdict, JudgeError> {
         if self.cancel.is_cancelled() {
             return Err(JudgeError::Cancelled);
         }
-        let input = judge_input(entry, files, stage);
+        let input = judge_input(entry, files, stage, source);
         let opts = json!({ "cwd": self.workdir.to_string_lossy() });
         let expression = format!("window.__hxJudgeModel({input}, {opts})");
         tokio::select! {
@@ -183,6 +184,8 @@ impl ModelJudge for HeadlessModelJudge {
 mod tests {
     use super::*;
     use crate::sync_util::LockExt;
+    use base64::Engine;
+    use haruspex_core::model_judge::ModelClip;
     use serde_json::Value;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
@@ -300,14 +303,21 @@ mod tests {
         });
         let (dir, judge) = judge(&script, CancellationToken::new());
         let v = judge
-            .judge(&entry(), &files(), ModelStage::Create)
+            .judge(&entry(), &files(), ModelStage::Create, &ModelSource::Module)
             .await
             .unwrap();
         assert!(v.done);
         assert_eq!(v.glb.as_deref(), Some(&b"glTF"[..]));
         assert_eq!(v.sheet_png.as_deref(), Some("data:image/png;base64,AAAA"));
         // The page's own error is a failed judge, and the browser stays.
-        let failed = judge.judge(&entry(), &files(), ModelStage::Animate).await;
+        let failed = judge
+            .judge(
+                &entry(),
+                &files(),
+                ModelStage::Animate,
+                &ModelSource::Module,
+            )
+            .await;
         assert_eq!(failed, Err(JudgeError::Failed("No such file".into())));
         assert_eq!(script.started.load(Ordering::SeqCst), 1);
         assert_eq!(script.closed.load(Ordering::SeqCst), 0);
@@ -333,14 +343,16 @@ mod tests {
             ..Script::default()
         });
         let (_dir, judge) = judge(&script, CancellationToken::new());
-        let failed = judge.judge(&entry(), &files(), ModelStage::Create).await;
+        let failed = judge
+            .judge(&entry(), &files(), ModelStage::Create, &ModelSource::Module)
+            .await;
         assert_eq!(
             failed,
             Err(JudgeError::Failed("CDP connection closed".into()))
         );
         assert_eq!(script.closed.load(Ordering::SeqCst), 1);
         assert!(judge
-            .judge(&entry(), &files(), ModelStage::Create)
+            .judge(&entry(), &files(), ModelStage::Create, &ModelSource::Module)
             .await
             .is_ok());
         assert_eq!(script.started.load(Ordering::SeqCst), 2);
@@ -356,27 +368,23 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
             stop.cancel();
         });
-        let out = judge.judge(&entry(), &files(), ModelStage::Create).await;
+        let out = judge
+            .judge(&entry(), &files(), ModelStage::Create, &ModelSource::Module)
+            .await;
         assert_eq!(out, Err(JudgeError::Cancelled));
         settle().await;
         assert_eq!(script.closed.load(Ordering::SeqCst), 1);
         // A stopped run starts no browser again.
-        let again = judge.judge(&entry(), &files(), ModelStage::Create).await;
+        let again = judge
+            .judge(&entry(), &files(), ModelStage::Create, &ModelSource::Module)
+            .await;
         assert_eq!(again, Err(JudgeError::Cancelled));
         assert_eq!(script.started.load(Ordering::SeqCst), 1);
     }
 
-    /// A real judgement: a one-metre crate with one named part, built in the
-    /// browser the user has, with `npm run build:three-kit` and
-    /// `npm run build:check3d-runner` put in `static/helpers/`. Judged twice
-    /// on one browser.
-    ///
-    /// ```text
-    /// cargo test -p haruspex --lib judge_live -- --ignored --nocapture
-    /// ```
-    #[tokio::test]
-    #[ignore]
-    async fn check3d_judge_live_judges_a_box() {
+    /// A judge on the browser the user has, with the scripts built in
+    /// `static/helpers/`.
+    fn live_judge(workdir: &Path) -> HeadlessModelJudge {
         let static_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../static/helpers");
         for name in super::super::server::HELPER_SCRIPTS {
             assert!(
@@ -391,6 +399,25 @@ mod tests {
                 std::fs::read(self.0.join(name)).ok()
             }
         }
+        HeadlessModelJudge::new(
+            workdir.into(),
+            CancellationToken::new(),
+            Box::new(chrome::ChromeRunner::new(browser)),
+            Arc::new(DiskAssets(static_dir)),
+        )
+    }
+
+    /// A real judgement: a one-metre crate with one named part, built in the
+    /// browser the user has, with `npm run build:three-kit` and
+    /// `npm run build:check3d-runner` put in `static/helpers/`. Judged twice
+    /// on one browser.
+    ///
+    /// ```text
+    /// cargo test -p haruspex --lib judge_live -- --ignored --nocapture
+    /// ```
+    #[tokio::test]
+    #[ignore]
+    async fn check3d_judge_live_judges_a_box() {
         let dir = tempfile::tempdir().unwrap();
         let entry = ModelEntry {
             id: "crate".into(),
@@ -415,16 +442,11 @@ mod tests {
              const g = new THREE.Group(); g.name = 'Crate'; g.add(body); g.add(lid); return g;\n}\n",
         )
         .unwrap();
-        let judge = HeadlessModelJudge::new(
-            dir.path().into(),
-            CancellationToken::new(),
-            Box::new(chrome::ChromeRunner::new(browser)),
-            Arc::new(DiskAssets(static_dir)),
-        );
+        let judge = live_judge(dir.path());
         for round in 1..=2 {
             let started = std::time::Instant::now();
             let v = judge
-                .judge(&entry, &files, ModelStage::Create)
+                .judge(&entry, &files, ModelStage::Create, &ModelSource::Module)
                 .await
                 .expect("a verdict");
             println!(
@@ -447,6 +469,89 @@ mod tests {
             !dir.path().join(&files.glb).exists(),
             "the judge writes nothing"
         );
+        drop(judge);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+
+    /// A real judgement of finished GLBs: a rigged human-like model sized and
+    /// bent, then given the clips of an animation module.
+    ///
+    /// ```text
+    /// JUDGE_RIGGED=elf.rigged.glb JUDGE_ANIM=elf.anim.js JUDGE_CLIPS=Idle,Walk \
+    ///   JUDGE_HEIGHT=1.9 cargo test -p haruspex-services --lib judge_live_takes -- --ignored --nocapture
+    /// ```
+    #[tokio::test]
+    #[ignore]
+    async fn check3d_judge_live_takes_a_rigged_glb() {
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+        let dir = tempfile::tempdir().unwrap();
+        let (entry, files) = (
+            ModelEntry {
+                height_m: var("JUDGE_HEIGHT").parse().unwrap(),
+                parts: Vec::new(),
+                clips: var("JUDGE_CLIPS")
+                    .split(',')
+                    .map(|name| ModelClip {
+                        name: name.into(),
+                        seconds: 1.0,
+                        looping: matches!(name, "Idle" | "Walk" | "Run"),
+                        airborne: None,
+                        action: String::new(),
+                    })
+                    .collect(),
+                ..entry()
+            },
+            files(),
+        );
+        std::fs::create_dir_all(dir.path().join(&files.dir)).unwrap();
+        let made = format!("{}crate.made.glb", files.dir);
+        let rigged = format!("{}crate.rigged.glb", files.dir);
+        std::fs::copy(var("JUDGE_RIGGED"), dir.path().join(&made)).unwrap();
+        std::fs::copy(var("JUDGE_ANIM"), dir.path().join(&files.anim)).unwrap();
+        let judge = live_judge(dir.path());
+
+        let v = judge
+            .judge(
+                &entry,
+                &files,
+                ModelStage::Create,
+                &ModelSource::Glb(made.clone()),
+            )
+            .await
+            .expect("a verdict");
+        println!("{}\n{:?}\n{:?}", v.text, v.problems, v.bend);
+        assert!(v.done, "{:?}", v.problems);
+        let bend = v.bend.expect("a bend test");
+        assert!(bend.humanoid && !bend.poses.is_empty());
+        let out = std::env::var("JUDGE_OUT").ok().map(PathBuf::from);
+        let keep = |name: &str, url: &str| {
+            let (_, b64) = url.split_once("base64,").expect("a data URL");
+            let png = base64::engine::general_purpose::STANDARD
+                .decode(b64)
+                .unwrap();
+            if let Some(out) = &out {
+                std::fs::write(out.join(format!("{name}.png")), png).unwrap();
+            }
+        };
+        keep("sheet", v.sheet_png.as_deref().expect("a sheet"));
+        keep("bend", v.bend_png.as_deref().expect("a bend sheet"));
+        std::fs::write(dir.path().join(&rigged), v.glb.expect("GLB bytes")).unwrap();
+
+        let v = judge
+            .judge(
+                &entry,
+                &files,
+                ModelStage::Animate,
+                &ModelSource::Glb(rigged),
+            )
+            .await
+            .expect("a verdict");
+        println!("{}\n{:?}", v.text, v.problems);
+        assert!(v.done, "{:?}", v.problems);
+        assert_eq!(v.clip_sheets.len(), entry.clips.len());
+        for (name, url) in &v.clip_sheets {
+            keep(name, url);
+        }
         drop(judge);
         tokio::time::sleep(Duration::from_secs(2)).await;
     }

@@ -25,7 +25,7 @@ use crate::jobs::pipelines::CANCELLED;
 
 use super::io::{read_model_bytes, write_model_bytes, write_sheet_png};
 use super::spec::{slugify, with_slash, ModelEntry, ModelFiles};
-pub use crate::model_judge::{JudgeError, ModelJudge, ModelStage, ModelVerdict};
+pub use crate::model_judge::{JudgeError, ModelJudge, ModelSource, ModelStage, ModelVerdict};
 
 /// One judged attempt: its number and what kept it from done.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,7 +147,12 @@ impl Attempts {
         let judged = self
             .input
             .judge
-            .judge(&self.input.entry, &self.files, self.input.stage)
+            .judge(
+                &self.input.entry,
+                &self.files,
+                self.input.stage,
+                &ModelSource::Module,
+            )
             .await;
         let verdict = match judged {
             Ok(v) => v,
@@ -324,6 +329,7 @@ pub(crate) mod fakes {
             _entry: &ModelEntry,
             _files: &ModelFiles,
             stage: ModelStage,
+            _: &ModelSource,
         ) -> Result<ModelVerdict, JudgeError> {
             self.calls.lock().unwrap().push(stage);
             let mut q = self.queue.lock().unwrap();
