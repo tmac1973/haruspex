@@ -73,9 +73,14 @@ pub async fn write(ctx: &ToolExecContext, file: &Path, bytes: &[u8]) -> Result<(
     })
 }
 
+/// The file `path` names, to be read.
+pub fn readable(path: &str, workdir: Option<&Path>) -> Result<PathBuf, String> {
+    resolve_path(path, workdir).map_err(bare)
+}
+
 /// The bytes of a picture the call names.
 pub async fn read(path: &str, workdir: Option<&Path>) -> Result<Vec<u8>, String> {
-    let file = resolve_path(path, workdir).map_err(bare)?;
+    let file = readable(path, workdir)?;
     let len = tokio::fs::metadata(&file)
         .await
         .map_err(|e| e.to_string())?

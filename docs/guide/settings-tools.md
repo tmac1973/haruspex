@@ -1,6 +1,6 @@
 ---
 title: Settings reference (tools)
-description: What the Settings sections for cameras, the Shell and Code tabs, images, music, sound effects, video, guest chat, remote control, feedback and licences hold, and their defaults.
+description: What the Settings sections for cameras, the Shell and Code tabs, images, music, sound effects, 3D models, video, guest chat, remote control, feedback and licences hold, and their defaults.
 ---
 
 # Settings reference (tools)
@@ -67,6 +67,12 @@ See the `music` page.
 - **Sound models**: none by default. Each is a sound-effect instance on llama-toolchest; a sound goes to the first whose server answers.
 
 See the `sound-effects` page.
+
+## 3D generation
+
+- **3D models** and **Rigging models**: none by default. Each is on llama-toolchest; the first whose server answers is used, in the Code tab.
+
+See the `3d-generation` page.
 
 ## Video generation
 

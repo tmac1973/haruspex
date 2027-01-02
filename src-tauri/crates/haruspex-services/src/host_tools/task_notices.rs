@@ -313,8 +313,8 @@ pub fn notice_for(t: &BackgroundTask) -> Notice {
                 images: Vec::new(),
             }
         }
-        // A sound's result carries the answer its tool's blocking path gives.
-        (TaskKind::Sound, Some(r)) => {
+        // These results carry the answer their tool's blocking path gives.
+        (TaskKind::Sound | TaskKind::Model3d, Some(r)) => {
             return Notice {
                 text: format!(
                     "{name} finished: {}",

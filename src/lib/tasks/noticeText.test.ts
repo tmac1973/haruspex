@@ -285,3 +285,18 @@ describe('a background sound effect’s notice', () => {
 		expect(images).toEqual([]);
 	});
 });
+
+describe('a background 3D model’s notice', () => {
+	it('is the answer Rust recorded', () => {
+		const answer = 'Wrote models/orc.glb (14,694 triangles, 6.2 MB, seed 42).';
+		const model: BackgroundTask = {
+			...base,
+			id: 'model3d-1',
+			kind: 'model3d',
+			label: 'Making orc.glb',
+			state: 'done',
+			result: { answer, path: 'models/orc.glb', facts: '14,694 triangles', servedBy: '' }
+		};
+		expect(noticeFor(model).text).toBe(`Background task "Making orc.glb" finished: ${answer}`);
+	});
+});

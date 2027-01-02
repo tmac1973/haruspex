@@ -13,6 +13,7 @@
 	import MusicTaskResult from '#lib/components/tasks/MusicTaskResult.svelte';
 	import SoundTaskResult from '#lib/components/tasks/SoundTaskResult.svelte';
 	import VideoGenResult from '#lib/components/tasks/VideoGenResult.svelte';
+	import type { Model3dTaskResult } from '#lib/model3d/types.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { cancelTask, getTask, refreshTasks } from '#lib/tasks/store.svelte.ts';
 	import { formatSeconds } from '#lib/video/report.ts';
@@ -81,6 +82,9 @@
 				<MusicTaskResult {task} />
 			{:else if task.kind === 'sound' && task.result}
 				<SoundTaskResult {task} />
+			{:else if task.kind === 'model3d' && task.result}
+				{@const made = task.result as Model3dTaskResult}
+				<p class="detail" title={made.servedBy}>{made.path} ({made.facts})</p>
 			{:else if task.kind === 'video' && task.result}
 				<VideoGenResult {task} />
 			{:else}

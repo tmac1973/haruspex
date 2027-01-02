@@ -1,7 +1,7 @@
 /**
  * What a llama-toolchest server can generate, from its `/v1/models`: every
  * generation instance it runs is listed beside the chat models, with
- * `meta.kind` saying image, music, video or sound (or an image or video upscaler),
+ * `meta.kind` saying image, music, video, sound, 3d or rig (or an image or video upscaler),
  * `meta.state` whether it can take
  * a request now, and `meta.api` which routes this build has (`images.jobs`
  * and so on). Shared by the image, music and video backends.
@@ -14,7 +14,7 @@ import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { apiKeyRef } from '#lib/utils/apiKeyRef.ts';
 import { BACKEND_TIMEOUT_MS } from '#lib/utils/backendCall.ts';
 
-export type GenerationKind = 'image' | 'music' | 'video' | 'sound';
+export type GenerationKind = 'image' | 'music' | 'video' | 'sound' | '3d' | 'rig';
 
 /**
  * What `/v1/models` lists: the kinds above, and upscalers: `upscale` for
@@ -57,6 +57,16 @@ export interface ToolchestInstance {
 	music?: MusicMeta | null;
 	/** What a sound instance says it makes; null for any other kind. */
 	sound?: SoundMeta | null;
+	/** What a 3D or rigging instance says it makes; null for any other kind. */
+	model3d?: Model3dMeta | null;
+}
+
+/** What a 3D or rigging instance says about itself; null where it doesn't. */
+export interface Model3dMeta {
+	/** The highest resolution a 3D instance works at (`meta.max_resolution`). */
+	maxResolution: number | null;
+	/** The bone names a rigging instance gives (`meta.bone_names`). */
+	boneNames: string[] | null;
 }
 
 /** What a sound-effect instance says about itself; null where it doesn't. */
@@ -232,13 +242,20 @@ function soundMeta(meta: Record<string, unknown>): SoundMeta {
 	return { maxSeconds: num(obj(meta.duration).max), maxTakes: num(meta.max_takes) };
 }
 
+function model3dMeta(meta: Record<string, unknown>): Model3dMeta {
+	const names = strings(meta.bone_names);
+	return { maxResolution: num(meta.max_resolution), boneNames: names.length ? names : null };
+}
+
 /** Builds before `meta.api` existed had these routes and no others. */
 const OLD_API: Record<ListedKind, string[]> = {
 	image: ['images.sync'],
 	music: ['music.jobs'],
 	video: ['video.jobs'],
 	sound: ['sound.jobs'],
-	// Upscalers came after `meta.api`, so a build always lists their route.
+	// These came after `meta.api`, so a build always lists their route.
+	'3d': [],
+	rig: [],
 	upscale: [],
 	vupscale: []
 };
@@ -270,7 +287,8 @@ export function parseGenerationModels(json: unknown, kind: ListedKind): Toolches
 				commercialUse: known ? known.commercial : null,
 				attribution: attributionOf(meta.attribution),
 				music: kind === 'music' ? musicMeta(meta) : null,
-				sound: kind === 'sound' ? soundMeta(meta) : null
+				sound: kind === 'sound' ? soundMeta(meta) : null,
+				model3d: kind === '3d' || kind === 'rig' ? model3dMeta(meta) : null
 			};
 		})
 		.filter((i) => i.id !== '');

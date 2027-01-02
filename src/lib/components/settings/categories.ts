@@ -19,6 +19,7 @@ export type Category =
 	| 'image'
 	| 'music'
 	| 'sound'
+	| 'model3d'
 	| 'videoGen'
 	| 'videoEditing'
 	| 'remote'

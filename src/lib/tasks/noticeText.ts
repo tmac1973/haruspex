@@ -12,6 +12,7 @@ import { imageSrc } from '#lib/images/url.ts';
 import { musicAnswerText, songUrl, type MusicTaskResult } from '#lib/agent/tools/_musicAnswer.ts';
 import { clipUrl, videoAnswerText, type VideoTaskResult } from '#lib/agent/tools/_videoAnswer.ts';
 import type { SoundTaskResult } from '#lib/sound/types.ts';
+import type { Model3dTaskResult } from '#lib/model3d/types.ts';
 
 function megabytes(bytes: number): string {
 	return bytes >= 1024 ** 3
@@ -108,8 +109,9 @@ const RESULT_TEXT: Partial<Record<BackgroundTask['kind'], (t: BackgroundTask) =>
 		const made = { ...r, url: songUrl(r) };
 		return musicAnswerText({ made, title: r.title, saved: r.saved, notes: r.notes });
 	},
-	// Rust makes sounds and keeps the answer its blocking path gives.
+	// Rust makes sounds and 3D models, and keeps the answer its blocking path gives.
 	sound: (t) => (t.result as SoundTaskResult).answer,
+	model3d: (t) => (t.result as Model3dTaskResult).answer,
 	video: (t) => {
 		const r = t.result as VideoTaskResult;
 		const made = { ...r, url: clipUrl(r) };

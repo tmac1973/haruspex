@@ -76,6 +76,8 @@ pub enum TaskKind {
     Music,
     Video,
     Sound,
+    /// A 3D model made from a picture, or one being rigged.
+    Model3d,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]

@@ -782,12 +782,17 @@ fn profile_allows_family(profile: ToolModeProfile, family: &str) -> bool {
                 | CODE_HELPER_FAMILY
                 | TEXTURE_TOOL_FAMILY
                 | ASSET_TOOL_FAMILY
+                | MODEL_3D_TOOL_FAMILY
                 | DEPLOY_TOOL_FAMILY
         ),
-        ToolModeProfile::Job => !matches!(family, "shell" | "media" | "video" | DEPLOY_TOOL_FAMILY),
-        ToolModeProfile::Shell => {
-            !matches!(family, CODE_HELPER_FAMILY | "video" | DEPLOY_TOOL_FAMILY)
-        }
+        ToolModeProfile::Job => !matches!(
+            family,
+            "shell" | "media" | "video" | MODEL_3D_TOOL_FAMILY | DEPLOY_TOOL_FAMILY
+        ),
+        ToolModeProfile::Shell => !matches!(
+            family,
+            CODE_HELPER_FAMILY | "video" | MODEL_3D_TOOL_FAMILY | DEPLOY_TOOL_FAMILY
+        ),
         ToolModeProfile::Code => true,
     }
 }
@@ -823,6 +828,10 @@ pub const DEPLOY_TOOL_FAMILY: &str = "deploy";
 /// The family of `make_asset`, offered as `draw_texture` is, by the Sprites
 /// and icons helper, while an image model is set up.
 pub const ASSET_TOOL_FAMILY: &str = "assets";
+
+/// The family of `generate_3d_model` and `rig_3d_model`, for Code turns only:
+/// they write a project's files, and what checks a model is a Code helper.
+pub const MODEL_3D_TOOL_FAMILY: &str = "3d_generation";
 
 /// Run `name` in the Desktop WebView through `ext`, telling it the turn's
 /// working folder: a turn the WebView did not start (a remote one, a job)
@@ -964,6 +973,23 @@ mod tests {
         assert!(!profile_allows_family(ToolModeProfile::Job, "video"));
         assert!(!profile_allows_family(ToolModeProfile::Shell, "video"));
         assert!(!profile_allows_family(ToolModeProfile::Guest, "video"));
+    }
+
+    #[test]
+    fn models_are_made_and_rigged_in_code_turns_only() {
+        use super::{profile_allows_family, ToolModeProfile, MODEL_3D_TOOL_FAMILY};
+        for profile in [
+            ToolModeProfile::Chat,
+            ToolModeProfile::Guest,
+            ToolModeProfile::Job,
+            ToolModeProfile::Shell,
+        ] {
+            assert!(!profile_allows_family(profile, MODEL_3D_TOOL_FAMILY));
+        }
+        assert!(profile_allows_family(
+            ToolModeProfile::Code,
+            MODEL_3D_TOOL_FAMILY
+        ));
     }
 
     use super::*;

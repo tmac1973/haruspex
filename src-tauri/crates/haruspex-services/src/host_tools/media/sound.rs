@@ -21,11 +21,12 @@ use haruspex_core::inference::CancellationToken;
 use haruspex_core::tools::{ToolExecContext, ToolOutput};
 use serde_json::{json, Map, Value};
 
-use super::music::{call_error, credit_of, keep_credit, served_by, title_from, CallError, Server};
-use super::toolchest_job::{job_id, JobStatus, Polled, GONE, MODELS_ROUTE, TOOLCHEST};
+use super::music::{credit_of, keep_credit, served_by, title_from, CallError, Server};
+use super::toolchest_job::{job_id, JobStatus, Polled, GONE, TOOLCHEST};
+use super::toolchest_pick::{call, read_entries, server_of, Entry, Kind};
 use super::{
-    api_key, cache_url, failed, owner_of, prepare_save, save_cached_audio, saved_entries, setting,
-    trimmed, MediaHost, SaveTarget, TurnMedia,
+    cache_url, failed, owner_of, prepare_save, save_cached_audio, setting, trimmed, MediaHost,
+    SaveTarget, TurnMedia,
 };
 
 /// Where the models are set.
@@ -86,7 +87,7 @@ fn plain(n: f64) -> String {
 }
 
 /// The `seed` argument: none, the seed, or what is wrong with it.
-fn parse_seed(raw: Option<&Value>) -> Result<Option<u64>, String> {
+pub fn parse_seed(raw: Option<&Value>) -> Result<Option<u64>, String> {
     let wrong = || format!("seed must be a whole number from 0 to {MAX_SEED}.");
     let seed = match raw {
         None | Some(Value::Null) => return Ok(None),
@@ -184,39 +185,17 @@ pub fn take_paths(path: &str, takes: u32) -> Vec<String> {
     (1..=takes).map(|n| format!("{stem}-{n}.wav")).collect()
 }
 
-/// One sound model on one server, as Settings → Sound effects keeps it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Entry {
-    pub id: String,
-    pub name: String,
-    pub backend: String,
-    pub url: String,
-    pub key_id: String,
-    pub model: String,
-    pub disabled: bool,
-}
-
-/// Every sound model in Settings, in the user's order, turned off or not.
-pub fn read_entries(saved: Option<&Value>) -> Vec<Entry> {
-    saved_entries(saved)
-        .map(|entry| Entry {
-            id: entry.text("id"),
-            name: entry.text("name"),
-            backend: entry.text("backend"),
-            url: entry.text("url"),
-            key_id: entry.text("keyId"),
-            model: entry.text("model"),
-            disabled: entry.disabled(),
-        })
-        .collect()
-}
+/// The sound models Settings keeps, and the words for them.
+const KIND: Kind = Kind {
+    setting: SETTING,
+    section: SECTION,
+    noun: "sound",
+    listed: "sound",
+};
 
 /// The sound models that are on and run here, in order.
 pub fn entries_on(db: &InstanceDb) -> Vec<Entry> {
-    read_entries(setting(db, SETTING).as_ref())
-        .into_iter()
-        .filter(|e| !e.disabled && e.backend == TOOLCHEST)
-        .collect()
+    KIND.entries_on(db)
 }
 
 /// What a sound instance says about itself in `/v1/models`.
@@ -276,76 +255,10 @@ fn ready_of(m: &Value) -> Ready {
     }
 }
 
-/// The sound instances a `/v1/models` answer lists.
-pub fn sound_instances(listed: &Value) -> Vec<&Value> {
-    listed
-        .get("data")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|m| {
-            m.get("owned_by").and_then(Value::as_str) == Some(TOOLCHEST)
-                && m.pointer("/meta/kind").and_then(Value::as_str) == Some("sound")
-        })
-        .collect()
-}
-
-/// The instance `chosen` names among `listed` (by id or model set), or the
-/// only one when none is chosen; or why there is none to use.
-pub fn choose(listed: &Value, chosen: &str, host: &str) -> Result<Ready, String> {
-    let all = sound_instances(listed);
-    let found = if chosen.is_empty() {
-        match all.as_slice() {
-            [only] => Some(*only),
-            [] => return Err(format!("llama-toolchest on {host} has no sound models.")),
-            _ => {
-                return Err(format!(
-                    "No sound model is chosen, and {host} has several — {SECTION}."
-                ))
-            }
-        }
-    } else {
-        all.iter()
-            .find(|m| trimmed(m.get("id")) == chosen)
-            .or_else(|| {
-                all.iter()
-                    .find(|m| trimmed(m.pointer("/meta/model_set")) == chosen)
-            })
-            .copied()
-    };
-    let Some(m) = found else {
-        return Err(format!("{chosen} is not on {host} any more — {SECTION}."));
-    };
-    let state = trimmed(m.pointer("/meta/state"));
-    if ["failed", "error", "disabled"].contains(&state) {
-        return Err(format!(
-            "{} is {state} — check it in llama-toolchest.",
-            trimmed(m.get("id"))
-        ));
-    }
-    Ok(ready_of(m))
-}
-
-async fn call(
-    server: &Server,
-    method: &str,
-    path: &str,
-    body: Option<Value>,
-) -> Result<Value, CallError> {
-    crate::toolchest::toolchest_json(server.request(method, path, body))
-        .await
-        .map_err(|e| call_error(e, path))
-}
-
-/// Ask `server` for its sound instance `chosen`, ready to take a job.
-pub async fn ready(server: &Server, chosen: &str) -> Result<Ready, String> {
-    if server.base_url.is_empty() {
-        return Err(format!("No llama-toolchest server is set — {SECTION}."));
-    }
-    let listed = call(server, "GET", MODELS_ROUTE, None)
-        .await
-        .map_err(CallError::message)?;
-    choose(&listed, chosen, &server.host())
+/// The instance `chosen` names among `listed`, or the only one.
+#[cfg(test)]
+fn choose(listed: &Value, chosen: &str, host: &str) -> Result<Ready, String> {
+    KIND.choose(listed, chosen, host).map(|m| ready_of(&m))
 }
 
 /// The job request: what is left out, the model picks.
@@ -545,54 +458,14 @@ pub struct Picked {
     pub ready: Ready,
 }
 
-async fn server_of(db: &InstanceDb, entry: &Entry) -> Server {
-    Server {
-        base_url: entry.url.trim_end_matches('/').to_string(),
-        api_key: api_key(db, &entry.key_id).await.unwrap_or_default(),
-    }
-}
-
-/// The model `named` names (by its name in Settings, or its model), or else
-/// the first that answers, in the user's order; or why none can be used.
+/// The model `named` names, or else the first that answers ([`Kind::pick`]).
 pub async fn pick(db: &InstanceDb, named: Option<&str>) -> Result<Picked, String> {
-    let on = entries_on(db);
-    if on.is_empty() {
-        return Err(format!("No sound model is set up — {SECTION}."));
-    }
-    let candidates: Vec<Entry> = match named {
-        Some(name) => {
-            let lower = name.to_lowercase();
-            let found: Vec<Entry> = on
-                .iter()
-                .filter(|e| e.name.to_lowercase() == lower || e.model.to_lowercase() == lower)
-                .cloned()
-                .collect();
-            if found.is_empty() {
-                let names: Vec<&str> = on.iter().map(|e| e.name.as_str()).collect();
-                return Err(format!(
-                    "There is no sound model called {name}. The ones in {SECTION}: {}.",
-                    names.join(", ")
-                ));
-            }
-            found
-        }
-        None => on,
-    };
-    let mut why = Vec::new();
-    for entry in candidates {
-        let server = server_of(db, &entry).await;
-        match ready(&server, &entry.model).await {
-            Ok(ready) => {
-                return Ok(Picked {
-                    entry,
-                    server,
-                    ready,
-                })
-            }
-            Err(e) => why.push(format!("{}: {e}", entry.name)),
-        }
-    }
-    Err(format!("No sound model could be used. {}", why.join(" ")))
+    let picked = KIND.pick(db, named).await?;
+    Ok(Picked {
+        ready: ready_of(&picked.instance),
+        entry: picked.entry,
+        server: picked.server,
+    })
 }
 
 /// The takes made and kept in the audio cache.
@@ -763,7 +636,7 @@ async fn test_sound_in(
         return Err(format!("{} isn't on llama-toolchest.", entry.name));
     }
     let server = server_of(db, &entry).await;
-    let ready = ready(&server, &entry.model).await?;
+    let ready = ready_of(&KIND.ready(&server, &entry.model).await?);
     let mut args = parse_args(&json!({
         "prompt": TEST_PROMPT,
         "duration_seconds": TEST_SECONDS,

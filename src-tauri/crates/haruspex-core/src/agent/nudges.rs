@@ -15,6 +15,8 @@ pub const MAKING_TOOLS: &[&str] = &[
     "generate_sound",
     "generate_speech",
     "make_asset",
+    "generate_3d_model",
+    "rig_3d_model",
     "draw_texture",
     "delegate_3d",
 ];

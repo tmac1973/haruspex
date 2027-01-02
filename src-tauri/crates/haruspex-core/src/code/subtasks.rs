@@ -534,6 +534,8 @@ pub async fn run_subtask_child(
             "delegate_3d",
             "draw_texture",
             "make_asset",
+            "generate_3d_model",
+            "rig_3d_model",
             TODO_WRITE,
         ]
     } else {
@@ -546,6 +548,8 @@ pub async fn run_subtask_child(
             "delegate_3d",
             "draw_texture",
             "make_asset",
+            "generate_3d_model",
+            "rig_3d_model",
             TODO_WRITE,
         ]
     };

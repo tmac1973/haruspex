@@ -35,15 +35,25 @@ const SECTIONS: Record<GenerationKind, string> = {
 	image: 'Settings → Image generation',
 	music: 'Settings → Music generation',
 	video: 'Settings → Video generation',
-	sound: 'Settings → Sound effects'
+	sound: 'Settings → Sound effects',
+	'3d': 'Settings → 3D generation',
+	rig: 'Settings → 3D generation'
 };
+
+/** What a model of each kind is called, where its name is no word for it. */
+export function kindNoun(kind: GenerationKind): string {
+	if (kind === '3d') return '3D';
+	return kind === 'rig' ? 'rigging' : kind;
+}
 
 /** The upscalers each kind uses, and the route a build lists for them. */
 const UPSCALERS: Record<GenerationKind, { kind: 'upscale' | 'vupscale'; api: string } | null> = {
 	image: { kind: 'upscale', api: 'images.upscale' },
 	video: { kind: 'vupscale', api: 'video.upscale.jobs' },
 	music: null,
-	sound: null
+	sound: null,
+	'3d': null,
+	rig: null
 };
 
 /** The `/v1/models` route every toolchest build serves. */
@@ -205,7 +215,11 @@ export function toolchestServer(kind: GenerationKind, source: () => ToolchestSou
 			throw new ToolchestError('unconfigured', `No llama-toolchest server is set — ${section}.`);
 		}
 		const id = wanted?.trim() || chosenId();
-		if (!id) throw new ToolchestError('unconfigured', `No ${kind} model is chosen — ${section}.`);
+		if (!id)
+			throw new ToolchestError(
+				'unconfigured',
+				`No ${kindNoun(kind)} model is chosen — ${section}.`
+			);
 		const instance = (await instances(cfg, signal)).find((i) => i.id === id);
 		if (!instance) {
 			throw new ToolchestError(
@@ -270,7 +284,7 @@ async function probeServer(
 	if (all.length === 0) {
 		return {
 			ok: false,
-			detail: `${host} has no ${kind} models. Add one in llama-toolchest.`,
+			detail: `${host} has no ${kindNoun(kind)} models. Add one in llama-toolchest.`,
 			models
 		};
 	}
@@ -278,7 +292,7 @@ async function probeServer(
 	if (!pick) {
 		// A saved model the server no longer runs, or one of another kind.
 		const detail = chosenId
-			? `${host} has no ${kind} model called ${chosenId} — ${section}.`
+			? `${host} has no ${kindNoun(kind)} model called ${chosenId} — ${section}.`
 			: `No model is chosen — ${section}.`;
 		return { ok: false, detail, models };
 	}

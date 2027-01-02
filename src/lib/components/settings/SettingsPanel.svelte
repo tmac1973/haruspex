@@ -20,6 +20,7 @@
 	import CodeSection from '#lib/components/settings/CodeSection.svelte';
 	import ImageSection from '#lib/components/settings/ImageSection.svelte';
 	import MusicSection from '#lib/components/settings/MusicSection.svelte';
+	import Model3dSection from '#lib/components/settings/Model3dSection.svelte';
 	import SoundSection from '#lib/components/settings/SoundSection.svelte';
 	import VideoGenSection from '#lib/components/settings/VideoGenSection.svelte';
 	import VideoEditingSection from '#lib/components/settings/VideoEditingSection.svelte';
@@ -185,6 +186,12 @@
 					label: 'Sound effects',
 					subtitle: 'Where sound effects are made, if anywhere.',
 					icon: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>'
+				},
+				{
+					id: 'model3d',
+					label: '3D generation',
+					subtitle: 'Where 3D models are made and rigged, if anywhere.',
+					icon: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line>'
 				},
 				{
 					id: 'videoGen',
@@ -471,6 +478,8 @@
 							<MusicSection />
 						{:else if activeCategory === 'sound'}
 							<SoundSection />
+						{:else if activeCategory === 'model3d'}
+							<Model3dSection />
 						{:else if activeCategory === 'videoGen'}
 							<VideoGenSection />
 						{:else if activeCategory === 'videoEditing'}

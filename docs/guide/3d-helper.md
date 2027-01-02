@@ -5,7 +5,7 @@ description: What check_3d does in detail — the modules it runs, its arguments
 
 # The 3D helper
 
-The 3D helper gives the Code tab's agent `check_3d`: the agent writes code that builds a model, and the helper runs, saves, measures and renders it. Turn it on in Settings → Code → Helpers → 3D. With a delegate model set there it also gets `delegate_3d` (see `3d-delegate`). See `helpers` for all helpers and `3d-models` for jobs. With the window closed it runs in a Chromium-family browser you have installed (see `tray`).
+The 3D helper gives the Code tab's agent `check_3d`: it runs, saves, measures and renders the code the agent writes to build a model. Turn it on in Settings → Code → Helpers → 3D. A delegate model there adds `delegate_3d` (see `3d-delegate`). See `helpers` and `3d-models` (jobs). With the window closed it runs in an installed Chromium-family browser (see `tray`).
 
 ## What the agent writes
 
@@ -31,6 +31,7 @@ An **animation module** keeps clips in its own file: `animate(THREE, object, kit
 | `height` | scale to this many metres tall (`.glb` mode only) |
 | `spec_height` | warn when over 10% off this height |
 | `ground` | put feet on the floor, centred (`.glb` mode only) |
+| `name` | name unnamed parts (`.glb` mode) |
 | `max_triangles` | warn above this many triangles |
 
 Checking a `.glb` writes nothing unless `height` or `ground` asks for a copy at `out`. With `glb: false` (for Three.js games), nothing is written, glTF validation and unnamed-material warnings are skipped, and `ShaderMaterial`, `Points`, `InstancedMesh` and the like render as they are.
@@ -74,7 +75,7 @@ The agent sees the sheets only if its model reads images.
 ## What it doesn't do
 
 - It can't tell whether a model looks right, or decide when the agent is done.
-- It remembers each file's last check only (64 files at most) until Haruspex restarts.
+- It remembers only each file's last check (64 files) until a restart.
 - It finds knees, elbows and walks by name only.
-- It doesn't rig, skin, unwrap UVs or make lower-detail copies.
+- It doesn't rig, skin, unwrap UVs or make lower-detail copies. To rig, see `3d-generation`.
 - It can't decode GPU-compressed textures (KTX2, DDS, Basis).

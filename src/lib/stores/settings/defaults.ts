@@ -272,6 +272,8 @@ export const defaults: AppSettings = {
 	musicModels: [],
 	musicDefaultDurationSec: 30,
 	soundModels: [],
+	model3dModels: [],
+	rigModels: [],
 	generationServers: [],
 	imageModels: [],
 	videoModels: [],

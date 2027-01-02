@@ -42,6 +42,7 @@ const PAGES = [
 	'to-do-list',
 	'3d-helper',
 	'3d-delegate',
+	'3d-generation',
 	'web-preview',
 	'viewers',
 	'transcript-viewer',
