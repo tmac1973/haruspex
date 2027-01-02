@@ -31,6 +31,7 @@ pub async fn start_where(
     which: impl Fn(&McpServerConfig) -> bool,
 ) {
     let saved = saved(db);
+    let ca = saved.toolchest_ca();
     let proxy = saved.proxy;
     for config in saved.servers {
         // As the window starts them: enabled, with the setup finished.
@@ -59,21 +60,23 @@ pub async fn start_where(
             continue;
         }
         match config.resolved().await {
-            Ok(resolved) => match spawn_config_for(servers_root, &resolved, proxy.as_ref()) {
-                Ok(spawn) => match supervisor.start(spawn).await {
-                    Ok(()) => {
-                        if let Ok(tools) = supervisor.list_tools(&id).await {
-                            bridge.set_server_tools(&id, Some(&label), &tools);
+            Ok(resolved) => {
+                match spawn_config_for(servers_root, &resolved, proxy.as_ref(), ca.as_deref()) {
+                    Ok(spawn) => match supervisor.start(spawn).await {
+                        Ok(()) => {
+                            if let Ok(tools) = supervisor.list_tools(&id).await {
+                                bridge.set_server_tools(&id, Some(&label), &tools);
+                            }
                         }
-                    }
+                        Err(e) => {
+                            log::warn!("[mcp] headless auto-start failed for '{id}': {e}");
+                        }
+                    },
                     Err(e) => {
-                        log::warn!("[mcp] headless auto-start failed for '{id}': {e}");
+                        log::warn!("[mcp] headless spawn config skipped for '{id}': {e}");
                     }
-                },
-                Err(e) => {
-                    log::warn!("[mcp] headless spawn config skipped for '{id}': {e}");
                 }
-            },
+            }
             Err(e) => {
                 log::warn!("[mcp] headless secret resolution skipped for '{id}': {e}");
             }
@@ -86,6 +89,16 @@ pub async fn start_where(
 pub struct SavedServers {
     pub servers: Vec<McpServerConfig>,
     pub proxy: Option<ProxyConfig>,
+}
+
+impl SavedServers {
+    /// The authority accepted for the connected App Toolchest.
+    pub fn toolchest_ca(&self) -> Option<String> {
+        self.servers
+            .iter()
+            .find_map(|s| s.own_ca())
+            .map(str::to_string)
+    }
 }
 
 /// The servers and proxy stored in SQLite (`integrations.mcp.servers`,

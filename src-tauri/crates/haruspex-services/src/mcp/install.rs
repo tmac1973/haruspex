@@ -579,10 +579,14 @@ pub async fn uninstall(servers_root: &Path, server_id: &str) -> Result<(), Strin
 /// typed; a catalog server goes through [`catalog_spawn_config`]. Refusing a
 /// server that is not startable here rather than at spawn time is what turns
 /// "it did nothing" into "finish the setup first".
+///
+/// `toolchest_ca` is the authority accepted for the connected App Toolchest
+/// (`autostart::SavedServers::toolchest_ca`), which the test browser trusts.
 pub fn spawn_config_for(
     servers_root: &Path,
     config: &McpServerConfig,
     proxy: Option<&ProxyConfig>,
+    toolchest_ca: Option<&str>,
 ) -> Result<SpawnConfig, String> {
     if !config.is_startable() {
         return Err(if config.enabled {
@@ -598,7 +602,28 @@ pub fn spawn_config_for(
     if matches!(config.source, McpServerSource::Custom { .. }) {
         ensure_dir(&dir)?;
     }
-    build_spawn_config(&dir, config, proxy)
+    let mut spawn = build_spawn_config(&dir, config, proxy)?;
+    if let Some(ca) = toolchest_ca.filter(|_| cfg!(target_os = "linux")) {
+        trust_in_browser(&mut spawn, &dir, config, ca);
+    }
+    Ok(spawn)
+}
+
+/// Have the test browser trust `ca` ([`super::browser_trust`]). Without it
+/// the browser still works, for everything but App Toolchest's addresses.
+fn trust_in_browser(spawn: &mut SpawnConfig, dir: &Path, config: &McpServerConfig, ca: &str) {
+    use super::browser_trust::{home_for, BROWSER_ENTRY};
+    let is_browser = matches!(&config.source, McpServerSource::Catalog { entry_id } if entry_id == BROWSER_ENTRY);
+    if !is_browser || spawn.env.iter().any(|(k, _)| k == "HOME") {
+        return;
+    }
+    match home_for(dir, ca, std::env::home_dir().as_deref()) {
+        Ok(home) => {
+            let home = home.to_string_lossy().into_owned();
+            spawn.env.push(("HOME".into(), home));
+        }
+        Err(e) => log::warn!("[mcp] the browser won't trust App Toolchest: {e}"),
+    }
 }
 
 /// The same resolution, with the entry's own arguments replaced and the
@@ -1421,6 +1446,36 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("not a plain file name"), "{err}");
         assert!(!root.join("servers").join("escaped.json").exists());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn only_the_test_browser_gets_a_home_that_trusts_app_toolchest() {
+        let root = tempfile::tempdir().unwrap();
+        let ca = crate::app_toolchest::test_support::Authority::new().pem();
+        let home = |entry: &str, env: &[(&str, &str)]| {
+            let config: McpServerConfig = serde_json::from_value(serde_json::json!({
+                "id": "s1", "label": "S", "enabled": true, "setupComplete": true,
+                "source": { "kind": "catalog", "entryId": entry }
+            }))
+            .unwrap();
+            let env = env.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+            let mut spawn = SpawnConfig {
+                id: "s1".into(),
+                program: "node".into(),
+                args: Vec::new(),
+                env: env.collect(),
+                cwd: None,
+            };
+            trust_in_browser(&mut spawn, root.path(), &config, &ca);
+            let home = spawn.env.into_iter().find(|(k, _)| k == "HOME");
+            home.map(|(_, v)| v)
+        };
+        let own = home("playwright", &[]).unwrap();
+        assert!(Path::new(&own).starts_with(root.path()));
+        assert!(Path::new(&own).join(".pki/nssdb/cert9.db").is_file());
+        assert_eq!(home("github", &[]), None);
+        assert_eq!(home("playwright", &[("HOME", "/x")]).unwrap(), "/x");
     }
 
     #[test]

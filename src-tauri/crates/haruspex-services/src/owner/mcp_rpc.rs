@@ -390,7 +390,9 @@ pub async fn start_server(
         return crate::mcp::remote::connect(supervisor, config, all.proxy.as_ref()).await;
     }
     let config = config.resolved().await?;
-    let spawn = install::spawn_config_for(servers_root, &config, all.proxy.as_ref())?;
+    let ca = all.toolchest_ca();
+    let spawn =
+        install::spawn_config_for(servers_root, &config, all.proxy.as_ref(), ca.as_deref())?;
     supervisor.start(spawn).await
 }
 
