@@ -5,9 +5,9 @@ description: Connect Haruspex to App Toolchest, your own server for the web apps
 
 # App Toolchest
 
-[App Toolchest](https://tmac1973.github.io/app-toolchest/) is a separate program that runs web apps on a server of yours. Each app has a preview, which every push updates, and a live version, for what you publish. The Code tab's agent can see your apps, logs and previews, and your projects can deploy there.
+[App Toolchest](https://tmac1973.github.io/app-toolchest/) is a separate program that runs web apps on a server of yours. Each app has a preview, which every push updates, and a live version, for what you publish. Code's agent can see your apps, logs and previews, and your projects can deploy there.
 
-It can be on this computer or another, at a name or an IP address. Haruspex uses one at a time.
+It can be on this computer or another. Haruspex uses one at a time.
 
 ## Connect it
 
@@ -15,13 +15,13 @@ It can be on this computer or another, at a name or an IP address. Haruspex uses
 2. Click **Connect**, then **Sign in**. Your browser opens App Toolchest's own page.
 3. Pick the apps it may use, and allow **Create new apps**.
 
-If it's already in Settings → MCP servers, **Use it** keeps its sign-in and apps. Once connected, it's listed there with a switch for each tool. Only Code has it until you turn on Chat or Shell.
+If it's already in Settings → MCP servers, **Use it** keeps its sign-in and apps. That page has a switch for each tool. Only Code has it until you turn on Chat or Shell.
 
 ## Start a project on it
 
 In Code, click **New session** → **New project** and set **Deploy to** to **App Toolchest**. Pick a template and an app name. **Start session** creates the app and opens a session in a clone of its starter code.
 
-**Cancel** removes the app again, unless it was already finished. If a step fails, **Retry** goes on from there.
+**Cancel** removes the app again, unless it was finished. If a step fails, **Retry** goes on from there.
 
 **Open your app** clones the code of an app you have into a new project.
 
@@ -33,7 +33,7 @@ The folder needs a git repository, which the dialog can create. If the main bran
 
 ## Push to the preview
 
-The agent can push. To do it yourself, click the app in the session's header, then **Push…**. Files that look like secrets (`.env`) or are over 50 MB stay out. A push never overwrites newer commits on the app.
+The agent can push. To do it yourself, click the app in the session's header, then **Push…**. Likely secrets (`.env`) and files over 50 MB stay out. A push never overwrites newer commits on the app.
 
 ## Publish it
 
@@ -47,7 +47,11 @@ The session's header shows the app, with a dot that turns green once the preview
 
 Anything that only reads, such as logs and screenshots, runs without a prompt.
 
-Anything that touches a live site asks every time: publishing (`app_promote`), going back to an earlier version (`app_rollback`) or running a command in an app's container (`app_exec`, off until you switch it on). No setting skips those prompts, and with nobody to answer, it's refused.
+Publishing (`app_promote`) and going back to an earlier version (`app_rollback`) ask every time. No setting skips that.
+
+Running a command in an app's container (`app_exec`, off at first) asks too. With Settings → Code → Auto-approve commands on, it doesn't for the session's own app until you publish it: the live site shares the container.
+
+With nobody to answer, all three are refused.
 
 Restarting an app, backing it up and cancelling a job ask too, unless the app is the one the session's project deploys to or the session started the job.
 
@@ -59,14 +63,14 @@ App Toolchest usually signs its own certificate. Compare the fingerprint shown w
 
 ## If the address is refused
 
-A sign-in works only at the address App Toolchest was set up with. **Use this address** switches to the right one. A server set up for `localhost` takes sign-ins only from its own computer, until you give it [network access](https://tmac1973.github.io/app-toolchest/network).
+A sign-in works only at the address App Toolchest was set up with. **Use this address** switches to the right one. A `localhost` server takes sign-ins only from its own computer, until you give it [network access](https://tmac1973.github.io/app-toolchest/network).
 
 If the server moves, disconnect, connect to the new address, then **Reconnect** each project. Haruspex checks that it's the same server or app first.
 
 ## What the states mean
 
 - **Connected**: ready to use.
-- **Sign in needed**: click **Sign in**. This returns when it ends.
+- **Sign in needed**: click **Sign in**. It returns when it ends.
 - **Offline**: start the server and click **Check again**, or check its switch in Settings → MCP servers.
 - **Certificate changed**: compare the new fingerprint before you trust it, then **Reconnect** your projects.
 - **Too old**: update App Toolchest.

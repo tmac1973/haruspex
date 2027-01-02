@@ -381,7 +381,8 @@ pub struct CatalogEntry {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub hidden_tools: Vec<String>,
-    /// Tools asked about every time, whatever the user allowed before.
+    /// Tools asked about every time, whatever the user allowed before, unless
+    /// the server's own rule lets a call run (`app_toolchest::rules`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub always_ask_tools: Vec<String>,

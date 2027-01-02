@@ -32,7 +32,8 @@ readOnlyToolsOn?: boolean,
  */
 hiddenTools?: Array<string>, 
 /**
- * Tools asked about every time, whatever the user allowed before.
+ * Tools asked about every time, whatever the user allowed before, unless
+ * the server's own rule lets a call run (`app_toolchest::rules`).
  */
 alwaysAskTools?: Array<string>, 
 /**

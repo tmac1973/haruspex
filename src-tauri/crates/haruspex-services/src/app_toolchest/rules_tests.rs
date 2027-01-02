@@ -328,6 +328,51 @@ async fn project_tools_run_on_the_projects_own_app_only() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_runs_in_the_projects_own_unpublished_app_only() {
+    let d = Desk::new().await;
+    let root = d.root.clone();
+    let exec = |app: &str| json!({"app": app, "command": "ls"});
+    let why = |args: Value, folder: String| {
+        let d = &d;
+        async move {
+            let who = Asked::default();
+            let (_, asked) = d.call(who, &folder, "mcp__at__app_exec", args).await;
+            asked[0]["why"].as_str().unwrap_or_default().to_string()
+        }
+    };
+    d.data(Some(true), false);
+    assert!(d.free(&root, "app_exec", exec("notes")).await);
+    assert!(!d.free(&root, "app_exec", exec("shop")).await);
+    assert!(why(exec("shop"), root.clone()).await.contains("deploy"));
+    assert!(!d.free(&d.other_folder(), "app_exec", exec("notes")).await);
+
+    // Live is in the same container, whoever's data is whose.
+    d.data(Some(true), true);
+    assert!(!d.free(&root, "app_exec", exec("notes")).await);
+    assert!(why(exec("notes"), root.clone()).await.contains("published"));
+
+    // Not known whether it is published.
+    d.data(Some(true), false);
+    d.b.apps.fail_next("app_status");
+    assert!(!d.free(&root, "app_exec", exec("notes")).await);
+
+    // Nobody to ask: refused, as before.
+    let away = Asked {
+        away: true,
+        ..Asked::default()
+    };
+    let (out, _) = d
+        .call(away, &root, "mcp__at__app_exec", exec("notes"))
+        .await;
+    assert!(out.is_error, "{}", out.content);
+
+    let code = haruspex_core::settings::section_for_app_key("codeAutoApprove");
+    let off = json!({"codeAutoApprove": false});
+    put_section_value(d.b.d.scopes.instance(), code, &off).unwrap();
+    assert!(!d.free(&root, "app_exec", exec("notes")).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_stops_only_the_jobs_it_started() {
     let d = Desk::new().await;
     d.data(Some(true), true);
