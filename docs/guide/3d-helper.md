@@ -11,9 +11,9 @@ The 3D helper gives the Code tab's agent `check_3d`: it runs, saves, measures an
 
 A **build module** is a `.js` or `.mjs` file. It can export `default function build(THREE, kit)`, or be a normal ES module importing `three`, the bundled addons and project files (`./...`). It returns an `Object3D`, `{ object, animations }` or `{ scene, animations }` (or exports an `Object3D`); pass `export` for another named export. Metres, y up, front +z, every mesh named.
 
-`kit` adds `mergeGeometries`, `mergeVertices`, `RoundedBoxGeometry`, `ConvexGeometry`, `ParametricGeometry` (bundled, with `BufferGeometryUtils`), `createNoise(seed)` → `{ noise2, noise3 }`, `random(seed)` and `texture('textures/bark.png')`: a PNG, JPEG or WebP, up to 16 of 4 MB each, path written in full. Each call gets its own sRGB `Texture`; a data map needs `colorSpace = THREE.NoColorSpace`. To draw maps, see `materials`.
+`kit` adds `mergeGeometries`, `mergeVertices`, `RoundedBoxGeometry`, `ConvexGeometry`, `ParametricGeometry` (bundled, with `BufferGeometryUtils`), `createNoise(seed)` → `{ noise2, noise3 }`, `random(seed)` and `texture('textures/bark.png')`: a PNG, JPEG or WebP, up to 16 of 4 MB each, path written in full. Each is an sRGB `Texture`; a data map needs `colorSpace = THREE.NoColorSpace`. To draw maps, see `materials`.
 
-An **animation module** keeps clips in its own file: `animate(THREE, object, kit)` returns clips on named pivots (`Hip_L > Knee_L`). Tracks for missing nodes are dropped and listed.
+An **animation module** keeps clips in its own file: `animate(THREE, object, kit)` returns clips on named pivots (`Hip_L > Knee_L`). Tracks for missing nodes are dropped and listed. On a human-like rig, `kit.human` makes clips from poses: where the hips, feet and hands go.
 
 ## Arguments
 
@@ -46,7 +46,7 @@ Build errors and mismatched clip tracks stop the check with line and file. Other
 - **In a game**: over 32 draw calls when merging saves a quarter, unnamed materials (`.glb`), front not facing +z.
 - **Parts**: floating, nearly touching (a gap under 1% of the model's size), buried inside another part, or tiny outliers.
 - **Watertight**: each mesh's open (boundary) and non-manifold edges.
-- **glTF validation** (`.glb` only): Khronos glTF Validator errors, one line per kind.
+- **glTF validation** (`.glb` only): Khronos glTF Validator errors.
 
 Vertex colours outside 0–1 are clamped in a `.glb`, and counted in the report.
 
@@ -66,18 +66,18 @@ Each clip is sampled at 16 frames. Idle, Walk, Run, Swim and flight (Fly, Hover,
 ## What it returns
 
 - The `.glb` with its clips, at `out`.
-- The report: size in metres, where the feet sit, mesh, triangle and draw-call counts, heaviest parts, problems, warnings, materials and their maps, and a line per clip; short when clean. With `view`, it starts with that part's size and triangles.
+- The report: size in metres, where the feet sit, mesh, triangle and draw-call counts, heaviest parts, problems, warnings, materials and maps, and a line per clip. With `view`, it starts with that part's size and triangles.
 - From a file's second check in a session or job run, what changed since its last passing check: parts, triangles, height and clips.
 - The render sheet: 1200 × 800, front, right, back, left, top and three-quarter views over a labelled floor grid, height marked; "right" shows the model's left. With `view`, framed on that part.
 - The motion sheet, with `clip`: 8 frames from the side, 8 from the front, then all overlaid.
 - The bend sheet, with `bend`: up to eight poses.
 
-The agent sees the sheets only if its model reads images.
+Only a model that reads images sees the sheets.
 
 ## What it doesn't do
 
 - It can't tell whether a model looks right.
-- It remembers each file's last check (64 files) until a restart.
-- It finds knees, elbows and walks by name only.
+- It forgets each file's last check at a restart.
+- It finds knees and elbows by name only.
 - It doesn't rig, skin, unwrap UVs or make lower-detail copies. To rig, see `3d-generation`.
 - It can't decode GPU-compressed textures (KTX2, DDS, Basis).
