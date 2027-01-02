@@ -185,6 +185,11 @@ async fn shell_turn_approves_command_and_injects_terminal_note_and_nested_guard(
         .collect();
     assert!(tool_names.contains(&"run_command"));
     assert!(!tool_names.contains(&"fs_write_text"));
+    // The web tools reach the model, and the prompt says to use them.
+    for tool in ["web_search", "fetch_url", "research_url"] {
+        assert!(tool_names.contains(&tool), "{tool}");
+    }
+    assert!(sys.contains("`web_search`"));
 }
 
 /// Record the user's answer to "trust this repository's instructions?".

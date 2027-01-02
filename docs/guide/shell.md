@@ -25,6 +25,8 @@ When the Code tab needs a command run in a terminal (a `sudo`, a password prompt
 
 Long output is cut in the middle (Settings → Shell → Max output bytes per captured command). The last 10 lines of your shell history file are also sent unless you turn off Settings → Shell → Include your shell history file in prompts.
 
+In both modes the assistant can search the web (see `search-and-network`).
+
 **Ctrl+Shift+A** shows or hides the sidebar, and **Ctrl+`** moves focus between terminal and assistant.
 
 ## Read-only (the default)
@@ -45,7 +47,7 @@ Full access needs a capable model; small ones get stuck (see the `models` page).
 
 ## Continue in the Code tab
 
-**Open in Code** in the sidebar header starts a Code session in the folder the terminal is in now and switches to the Code tab. This conversation stays here. Use it for longer coding work: Code sessions are saved and can be reopened, forked and moved. See the `code` page.
+**Open in Code** in the sidebar header starts a Code session in the terminal's current folder. This conversation stays here. Code sessions are saved and can be reopened. See the `code` page.
 
 The Shell assistant's conversation is not saved: it ends when you close the tab or quit. Near three quarters of the model's context, older turns are summarised; the sidebar still shows every message and step, in order.
 

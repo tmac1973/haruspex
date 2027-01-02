@@ -146,6 +146,10 @@ pub fn shell_allowed_tools(full_access: bool, nested_session: bool) -> HashSet<S
         "code_grep".to_string(),
         "code_glob".to_string(),
         "search_code".to_string(),
+        // Looking things up changes nothing here, so Read-only has it too.
+        "web_search".to_string(),
+        "fetch_url".to_string(),
+        "research_url".to_string(),
         "haruspex_docs".to_string(),
         "ask_user_question".to_string(),
         "load_skill".to_string(),
@@ -486,8 +490,12 @@ mod tests {
         assert!(!nested.contains("fs_edit_text"));
         assert!(!nested.contains(COPY_SKILL_FILES_TOOL));
 
-        // A skill goes in the user's own folder, so every Shell can save one.
+        // A skill goes in the user's own folder, so every Shell can save one,
+        // and every Shell can look things up on the web.
         for allowed in [ro, full, nested] {
+            for tool in ["web_search", "fetch_url", "research_url"] {
+                assert!(allowed.contains(tool), "{tool}");
+            }
             assert!(allowed.contains("create_skill") && allowed.contains("update_skill"));
         }
     }
