@@ -42,7 +42,7 @@
 			},
 			"bend": {
 				"type": "boolean",
-				"description": "Test a rig: show the model in eight poses (arms raised, sitting, twisted and so on; the biggest joints of a skeleton that is not human-like) instead of the still sheet, and report skin that stretches too far. Needs a skinned model; no clips needed."
+				"description": "Test a rig: show the model in eight poses (arms raised, or lowered for a model that stands with them out, sitting, twisted and so on; the biggest joints of a skeleton that is not human-like) instead of the still sheet, and report skin that stretches too far, with the name of every bone. Needs a skinned model; no clips needed."
 			},
 			"clip": {
 				"type": "string",
