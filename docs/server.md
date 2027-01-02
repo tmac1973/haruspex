@@ -342,6 +342,21 @@ Then check that something answers:
 docker exec haruspex bash -c ': <>/dev/tcp/myserver.lan/8443' && echo reached
 ```
 
+If each app has a name of its own, check one of those too, such as
+`shop-preview.myserver.lan`. Agents open these addresses to look at what they
+made. They come from your DNS, which gives this computer's own address. Under
+rootless Podman the container has that same address itself, so the connection
+is refused, and a host entry can't stand for every app. Give the container
+another address, and keep the host entry above:
+
+```yaml
+network_mode: 'pasta:-a,10.0.2.100,-n,24,-g,10.0.2.2,--map-guest-addr,none'
+```
+
+Leave out `,--map-guest-addr,none` if your version of pasta doesn't know that
+option (`pasta --help` lists them). Newer versions need it, or the host entry
+and `host.containers.internal` stop working.
+
 If App Toolchest is known by an IP address, a host entry doesn't apply. Under
 rootless Podman the container has that same address itself, so give it another:
 
@@ -357,9 +372,13 @@ address and put it in place of `host-gateway`:
 podman exec haruspex getent ahostsv4 host.containers.internal
 ```
 
-`install-container.sh` does all of this for you, including the fallback. If
-nothing gets through, look at the computer's firewall, which may keep
-containers away from App Toolchest's port.
+`install-container.sh` does all of this for you, including the fallback. It
+looks up an app's name on this computer to see whether your DNS has the
+wildcard, and checks that the container reaches that name too. If you set up the
+wildcard later, or installed with an older version of the script, download the
+script again and run it with the same folder. If nothing gets through, look at
+the computer's firewall, which may keep containers away from App Toolchest's
+port.
 
 An App Toolchest on another computer needs none of this, as long as the
 container can look up its name.

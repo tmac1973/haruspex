@@ -3,7 +3,7 @@
 // ones in the repository that docs/server.md points people at.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -18,13 +18,22 @@ const body = (text) =>
 		.filter((l) => l.trim() !== '' && !l.trim().startsWith('#'))
 		.join('\n');
 
-function written(...args) {
+const written = (...args) => writtenWith({}, ...args);
+
+/** The files the script writes, with `commands` (name → shell lines) in place of the real ones. */
+function writtenWith(commands, ...args) {
 	const dir = mkdtempSync(join(tmpdir(), 'haruspex-install-container-'));
+	const bin = mkdtempSync(join(tmpdir(), 'haruspex-install-container-bin-'));
 	try {
+		for (const [name, lines] of Object.entries(commands))
+			writeFileSync(join(bin, name), `#!/bin/sh\n${lines}\n`, { mode: 0o755 });
 		execFileSync(
 			'bash',
 			[script, '--files-only', '--yes', '--dir', dir, '--hostname', 'x', ...args],
-			{ stdio: ['ignore', 'ignore', 'pipe'] }
+			{
+				stdio: ['ignore', 'ignore', 'pipe'],
+				env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }
+			}
 		);
 		return {
 			compose: readFileSync(join(dir, 'compose.yaml'), 'utf8'),
@@ -32,6 +41,7 @@ function written(...args) {
 		};
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
+		rmSync(bin, { recursive: true, force: true });
 	}
 }
 
@@ -92,6 +102,55 @@ test(
 		assert.doesNotMatch(at('docker'), /extra_hosts|network_mode/);
 	}
 );
+
+/** A computer at 192.0.2.5 whose DNS has a wildcard for the apps of box.lan, leading to `app`. */
+const withApps = (app, { uid = 1000, pasta = '--map-guest-addr ADDR' } = {}) => ({
+	id: `echo ${uid}`,
+	ip: "echo '2: eth0    inet 192.0.2.5/24 brd 192.0.2.255 scope global eth0'",
+	getent: app
+		? `case "$2" in *-preview.box.lan) echo '${app}  STREAM' ;; *) exit 2 ;; esac`
+		: 'exit 2',
+	podman: pasta === null ? 'exit 1' : 'echo fake-pasta',
+	'fake-pasta': `echo '${pasta}'`
+});
+const box = (commands, engine = 'podman') =>
+	writtenWith(
+		commands,
+		...['--engine', engine, '--gpu', 'none', '--app-toolchest', 'https://box.lan:8443']
+	).compose;
+
+test('apps with names of their own on this computer need another address for the container', () => {
+	const compose = box(withApps('192.0.2.5'));
+	assert.match(
+		compose,
+		/network_mode: 'pasta:-a,10\.0\.2\.100,-n,24,-g,10\.0\.2\.2,--map-guest-addr,none'/
+	);
+	// Its own name may be the container's too, so the host entry stays.
+	assert.match(compose, /extra_hosts:\n\s+- 'box\.lan:host-gateway'/);
+	assert.match(compose, /ports:\n\s+- '\$\{HARUSPEX_PORT:-8788\}:8788'/);
+});
+
+test('an older pasta gets no option it would refuse', () => {
+	assert.match(
+		box(withApps('192.0.2.5', { pasta: '--map-gw' })),
+		/network_mode: 'pasta:-a,10\.0\.2\.100,-n,24,-g,10\.0\.2\.2'/
+	);
+});
+
+test('the network stays the default where the apps need nothing else', () => {
+	for (const [why, commands, engine] of [
+		['a port for each app', withApps('')],
+		['App Toolchest on another computer', withApps('192.0.2.50')],
+		['a wildcard for this computer only', withApps('127.0.0.1')],
+		['rootful Podman', withApps('192.0.2.5', { uid: 0 })],
+		['no pasta', withApps('192.0.2.5', { pasta: null })],
+		['Docker', withApps('192.0.2.5'), 'docker']
+	]) {
+		const compose = box(commands, engine);
+		assert.doesNotMatch(compose, /network_mode/, why);
+		assert.match(compose, /- 'box\.lan:host-gateway'/, why);
+	}
+});
 
 test('its AppArmor profile is the repository one', () => {
 	const text = readFileSync(script, 'utf8');
