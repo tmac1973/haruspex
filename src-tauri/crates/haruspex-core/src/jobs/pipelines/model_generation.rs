@@ -41,7 +41,7 @@ use crate::agent::deferred::recall_result_definition;
 use crate::agent::{AgentTurnResult, EndTurnWhen};
 use crate::db::StepStats;
 use crate::job_images::JobImageHost;
-use crate::job_model3d::JobModel3dHost;
+use crate::job_model3d::{JobModel3dHost, Model3dKind};
 use crate::jobs::chain_coding::{handoff_to_coding, run_trigger, CodingHandoff};
 use crate::jobs::chain_model::{stage_model, ModelColumns};
 use crate::jobs::pipelines::asset_generation::deps::{tool_call_args, ContextTurns};
@@ -68,7 +68,8 @@ use create::{
 };
 use io::{data_url_bytes, write_model_bytes};
 use picture::{
-    any_from_picture, servers_ready, FromPicture, PictureDeps, NO_IMAGE_MODEL, NO_MODEL3D_HOST,
+    any_from_picture, any_to_rig, servers_ready, FromPicture, PictureDeps, NO_IMAGE_MODEL,
+    NO_MODEL3D_HOST,
 };
 use prompts::{
     animate_entry_prompt, animate_repair_prompt, animate_system_prompt, create_entry_prompt,
@@ -696,6 +697,9 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
 
     if run.pictures.is_none() && any_from_picture(&spec) {
         run.pictures = Some(Pictures::ready(ctx, &cfg).await?);
+    }
+    if let Some(pictures) = run.pictures.as_ref().filter(|_| any_to_rig(&spec)) {
+        pictures.models.ready(Model3dKind::Rig).await?;
     }
 
     // ── Create ──────────────────────────────────────────────────────────

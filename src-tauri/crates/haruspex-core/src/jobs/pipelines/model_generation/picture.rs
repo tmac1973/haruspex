@@ -2,33 +2,39 @@
 //!
 //! The runner does the steps, not an agent: write the picture's prompt, draw
 //! it, look at it, have a 3D server make the model, let the judge set its
-//! size, place and name, and look at the result. The creation model is asked
+//! size, place and name, and look at the result. A model with clips then gets
+//! a skeleton, and a bend test that it must pass. The creation model is asked
 //! only for what needs judgement, each time through one forced tool. One that
 //! can't see skips both looks, and the entry's warnings say so.
 //!
 //! One [`FromPicture::pass`] is one of the job's "Turns per model". A
 //! rejected picture is redrawn inside the pass, since it costs seconds. A
 //! rejected model first gets another seed, then a new picture. A server that
-//! fails is no fault of the picture's, so the next pass keeps it.
+//! fails is no fault of the picture's, so the next pass keeps it, and the
+//! finished model too when only the rigging failed.
 //!
 //! Every pass is an attempt under `attempts/create-NN/`, ranked as the code
 //! route's are. These GLBs are large, so only the best one is kept, as the
-//! entry's own file; the rest leave their picture, sheet and seeds.
+//! entry's own file (and with its skeleton only, for the animation stage);
+//! the rest leave their picture, sheets and seeds.
 
+use std::cmp::Reverse;
 use std::path::Path;
 
 use serde_json::{json, Value};
 
 use crate::inference::CancellationToken;
 use crate::job_images::{ImageErrorKind, ImageRequest, ImageResult, JobImageHost};
-use crate::job_model3d::{JobModel3dHost, Model3dKind, Model3dRequest, OnPhase, MAX_MODEL3D_SEED};
+use crate::job_model3d::{
+    BoneNames, JobModel3dHost, Model3dKind, Model3dRequest, OnPhase, RigRequest, MAX_MODEL3D_SEED,
+};
 use crate::jobs::pipelines::asset_generation::deps::{AssetTurns, ForcedTurn, TurnError};
 use crate::jobs::pipelines::CANCELLED;
 use crate::tools::ToolDefinition;
 
 use super::attempts::{
-    attempt_dir, better, problems_text, verdict_or_problem, Attempt, BestAttempt, ModelJudge,
-    ModelSource, ModelStage, ModelVerdict, Rank,
+    attempt_dir, problems_text, verdict_or_problem, Attempt, BestAttempt, ModelJudge, ModelSource,
+    ModelStage, ModelVerdict,
 };
 use super::io::{data_url_bytes, write_model_bytes, write_sheet_png};
 use super::spec::{MadeFrom, ModelEntry, ModelFiles, ModelSpec};
@@ -49,6 +55,13 @@ const MODELS_PER_PICTURE: u32 = 2;
 /// The most triangles of a model that isn't a character.
 const PROP_FACES: u64 = 5_000;
 
+/// Skeletons one pass tries for a model, each with its own seed.
+const RIGS_PER_MODEL: usize = 2;
+/// The most edges that may stretch too far in a pose of the bend test. A few
+/// do where clothes cross a joint: an ogre's long apron gave 18. Arms joined
+/// to the chest gave 36 and more.
+pub const BEND_LIMIT: u32 = 25;
+
 /// The error when no image model can draw the pictures.
 pub const NO_IMAGE_MODEL: &str = "Models made from pictures need an image model. Turn one on in \
                                   Settings → Image generation.";
@@ -66,8 +79,33 @@ pub fn any_from_picture(spec: &ModelSpec) -> bool {
         .any(|e| e.made_from == MadeFrom::Picture)
 }
 
-/// Whether both kinds of server this route needs are there, asked before any
-/// work is done; or why not, naming the Settings page.
+/// Whether an entry made from a picture needs a skeleton. Only a human-like
+/// one may have clips, which validation holds it to.
+fn wants_rig(entry: &ModelEntry) -> bool {
+    entry.made_from == MadeFrom::Picture && !entry.clips.is_empty()
+}
+
+/// Whether any entry needs the rigging server.
+pub fn any_to_rig(spec: &ModelSpec) -> bool {
+    spec.entries.iter().any(wants_rig)
+}
+
+/// The bone names the project's engine knows: Godot's in a Godot project.
+pub fn bone_names(workdir: &Path) -> BoneNames {
+    if workdir.join("project.godot").is_file() {
+        BoneNames::Godot
+    } else {
+        BoneNames::Mixamo
+    }
+}
+
+/// The model with its skeleton and no clips, for the animation stage.
+pub fn rigged_path(entry: &ModelEntry) -> String {
+    format!("{}{}.rigged.glb", entry.files().dir, entry.id)
+}
+
+/// Whether both kinds of server every picture needs are there, asked before
+/// any work is done; or why not, naming the Settings page.
 pub async fn servers_ready(
     images: &dyn JobImageHost,
     models: &dyn JobModel3dHost,
@@ -162,6 +200,12 @@ fn subject_question(
              not even that it is missing: naming a thing gets it drawn."
                 .into(),
         );
+        parts.push(
+            "Dress the whole body, also where the description is silent: name what covers the \
+             legs and the back, such as trousers under an apron. What isn't named comes out \
+             bare."
+                .into(),
+        );
     }
     if let Some((prompt, problems)) = before {
         parts.push(format!(
@@ -198,6 +242,7 @@ fn model_question(entry: &ModelEntry) -> String {
     ];
     if entry.humanoid {
         rules.push("The arms are apart from the body, and the legs from each other.");
+        rules.push("It is dressed at the back as at the front, unless its kind goes bare.");
     }
     format!(
         "The first picture is the reference for \"{}\". The second shows the 3D model made from \
@@ -304,9 +349,32 @@ struct Picture {
 /// What one pass came to, before it is ranked and written.
 #[derive(Default)]
 struct Outcome {
+    /// Its problems are the model's own, without the picture's.
     verdict: ModelVerdict,
     /// How the model was made, for `made.json`.
     model: Option<Value>,
+    /// The same for its skeleton; `None` while it has none.
+    rig: Option<Value>,
+}
+
+/// What ranks a pass, best last: done, whether there is a model, whether it
+/// has the skeleton it needs, and its problems.
+type Score = (bool, bool, bool, Reverse<usize>);
+
+/// One judged skeleton.
+struct Rigged {
+    /// Best last: its problems, then the edges its worst pose stretches.
+    score: (Reverse<usize>, Reverse<u32>),
+    verdict: ModelVerdict,
+    /// How it was made, for `made.json`.
+    how: Value,
+}
+
+/// The best pass so far.
+struct Best {
+    n: u32,
+    score: Score,
+    problems: Vec<String>,
 }
 
 /// One entry's passes from picture to clean model.
@@ -319,7 +387,10 @@ pub struct FromPicture<'a> {
     note: Option<&'a str>,
     /// Attempts numbered so far.
     pub count: u32,
-    best: Option<(u32, Rank)>,
+    best: Option<Best>,
+    /// A model with nothing wrong but a rigging server that failed, for the
+    /// next pass to go on from.
+    unrigged: Option<Outcome>,
     /// The picture this pass works from; none when it could not be drawn.
     picture: Option<Picture>,
     /// The last prompt that went wrong, and how: what the next one is told.
@@ -343,6 +414,7 @@ impl<'a> FromPicture<'a> {
             note,
             count: start,
             best: None,
+            unrigged: None,
             picture: None,
             before: None,
         }
@@ -350,10 +422,10 @@ impl<'a> FromPicture<'a> {
 
     /// The best pass so far, or `None` before any.
     pub fn best(&self) -> Option<BestAttempt> {
-        self.best.as_ref().map(|(n, rank)| BestAttempt {
-            n: *n,
-            done: rank.done,
-            problems: rank.problems.clone(),
+        self.best.as_ref().map(|b| BestAttempt {
+            n: b.n,
+            done: b.score.0,
+            problems: b.problems.clone(),
         })
     }
 
@@ -367,23 +439,48 @@ impl<'a> FromPicture<'a> {
         if !self.deps.turns.vision_supported() {
             warnings.push(NOBODY_LOOKED.to_string());
         }
-        let outcome = match self.ready_picture(&mut warnings).await? {
-            Ok(()) => self.make(&dir, &mut warnings).await?,
-            Err(why) => failed(why),
+        let mut outcome = match self.unrigged.take() {
+            Some(finished) => finished,
+            None => match self.ready_picture(&mut warnings).await? {
+                Ok(()) => self.make(&dir, &mut warnings).await?,
+                Err(why) => failed(why),
+            },
         };
+        add_new(&mut outcome.verdict.warnings, warnings);
+        if wants_rig(self.entry) && outcome.verdict.glb.is_some() {
+            self.rig(&dir, &mut outcome).await?;
+        }
         self.count = n;
-        let Outcome { mut verdict, model } = outcome;
-        verdict.warnings.extend(warnings);
-        let rank = Rank {
-            done: verdict.done,
-            built: verdict.glb.is_some(),
-            problems: verdict.problems.clone(),
-        };
-        let kept = better(&rank, self.best.as_ref().map(|(_, r)| r));
-        self.save(&dir, &verdict, model).await?;
+        let Outcome {
+            mut verdict,
+            model,
+            rig,
+        } = outcome;
+        if let Some(picture) = &mut self.picture {
+            // A model that was made and turned down counts against its picture.
+            if model.is_some() && self.unrigged.is_none() && !verdict.done {
+                picture.turned_down += 1;
+                picture.why = verdict.problems.clone();
+            }
+            verdict.problems.splice(0..0, picture.problems.clone());
+        }
+        verdict.done = verdict.done && verdict.problems.is_empty();
+        let score = (
+            verdict.done,
+            verdict.glb.is_some(),
+            rig.is_some(),
+            Reverse(verdict.problems.len()),
+        );
+        // A tie keeps the earlier.
+        let kept = self.best.as_ref().is_none_or(|b| score > b.score);
+        self.save(&dir, &verdict, model, rig.as_ref()).await?;
         if kept {
-            self.put_forward(&verdict).await?;
-            self.best = Some((n, rank));
+            self.put_forward(&verdict, rig.is_some()).await?;
+            self.best = Some(Best {
+                n,
+                score,
+                problems: verdict.problems.clone(),
+            });
         }
         Ok(Attempt {
             n,
@@ -539,7 +636,7 @@ impl<'a> FromPicture<'a> {
             request.faces = PROP_FACES;
         }
         // The same picture and seed would give the same model again.
-        request.seed = picture.seed.map(|s| (s + 1) % (MAX_MODEL3D_SEED + 1));
+        request.seed = next_seed(picture.seed);
         let faces = request.faces;
         self.say("Making the model");
         let phase = |p: &str| self.say(p);
@@ -558,18 +655,16 @@ impl<'a> FromPicture<'a> {
 
         self.say("Checking the model");
         let mut verdict = self.judge(dir, &made.glb).await?;
-        let mut why = verdict.problems.clone();
-        verdict.problems.splice(0..0, picture.problems.clone());
         // One the check turned down is not worth a look.
         let sheet = verdict.sheet_png.as_deref().and_then(data_url_bytes);
         if let Some(sheet) = sheet.filter(|_| verdict.done) {
             let pictures = vec![&picture.drawn.bytes[..], &sheet[..]];
-            why = self
+            let seen = self
                 .look("model", model_question(self.entry), pictures, warnings)
                 .await?;
-            verdict.problems.extend(why.clone());
+            verdict.done = seen.is_empty();
+            verdict.problems.extend(seen);
         }
-        verdict.done = verdict.done && verdict.problems.is_empty();
 
         let model = json!({
             "model": made.model,
@@ -578,16 +673,98 @@ impl<'a> FromPicture<'a> {
             "faces": faces,
             "triangles": made.triangles,
         });
-        let picture = self.picture.as_mut().expect("still at hand");
-        picture.seed = made.seed;
-        if !verdict.done {
-            picture.turned_down += 1;
-            picture.why = why;
-        }
+        self.picture.as_mut().expect("still at hand").seed = made.seed;
         Ok(Outcome {
             verdict,
             model: Some(model),
+            rig: None,
         })
+    }
+
+    /// Give the model at hand a skeleton that bends well, with another seed
+    /// when the first doesn't. The better of them is kept, whatever is wrong
+    /// with it: clips on a poor skeleton are more use than none.
+    async fn rig(&mut self, dir: &str, outcome: &mut Outcome) -> Result<(), String> {
+        let clean = outcome.verdict.glb.clone().expect("only a built model");
+        let names = bone_names(self.deps.workdir);
+        let mut best: Option<Rigged> = None;
+        let mut seed = None;
+        for _ in 0..RIGS_PER_MODEL {
+            self.say("Making the skeleton");
+            let request = RigRequest {
+                glb: clean.clone(),
+                bone_names: names,
+                seed,
+            };
+            let phase = |p: &str| self.say(p);
+            let models = self.deps.models;
+            let rigged = models.rig(request, self.deps.cancel, &phase).await;
+            if self.deps.cancel.is_cancelled() {
+                return Err(CANCELLED.into());
+            }
+            let rigged = match rigged {
+                Ok(rigged) => rigged,
+                // The skeleton made before it, if any, has to do.
+                Err(_) if best.is_some() => break,
+                Err(why) => {
+                    if outcome.verdict.done {
+                        self.unrigged = Some(Outcome {
+                            verdict: outcome.verdict.clone(),
+                            model: outcome.model.clone(),
+                            rig: None,
+                        });
+                    }
+                    outcome.verdict.done = false;
+                    let problem = format!("The skeleton could not be made: {why}");
+                    outcome.verdict.problems.push(problem);
+                    return Ok(());
+                }
+            };
+            self.say("Testing how it bends");
+            let mut verdict = self.judge(dir, &rigged.glb).await?;
+            let (problems, stretched) = rig_problems(&verdict);
+            verdict.problems = problems;
+            let how = json!({
+                "model": rigged.model,
+                "server": rigged.served_by,
+                "seed": rigged.seed,
+                "bones": rigged.bones,
+                "bone_names": names.as_str(),
+                "stretched_edges": (stretched != UNTESTED).then_some(stretched),
+            });
+            let good = verdict.problems.is_empty();
+            let score = (Reverse(verdict.problems.len()), Reverse(stretched));
+            if best.as_ref().is_none_or(|b| score > b.score) {
+                best = Some(Rigged {
+                    score,
+                    verdict,
+                    how,
+                });
+            }
+            if good {
+                break;
+            }
+            seed = next_seed(rigged.seed);
+        }
+        let Rigged {
+            verdict: rigged,
+            how,
+            ..
+        } = best.expect("one was made, or this returned");
+        let v = &mut outcome.verdict;
+        v.done = v.done && rigged.problems.is_empty();
+        v.problems.extend(rigged.problems);
+        add_new(&mut v.warnings, rigged.warnings);
+        // One that can't be read back leaves the model as it was.
+        if rigged.glb.is_some() {
+            let of_the_rig = rigged.bend.as_ref().map(|b| b.warnings.clone());
+            add_new(&mut v.warnings, of_the_rig.unwrap_or_default());
+            v.glb = rigged.glb;
+            v.bend = rigged.bend;
+            v.bend_png = rigged.bend_png;
+            outcome.rig = Some(how);
+        }
+        Ok(())
     }
 
     /// Judge a GLB as the server made it. The judge reads it from the working
@@ -614,7 +791,13 @@ impl<'a> FromPicture<'a> {
 
     /// Write one attempt's folder: what it takes to make it again, and what
     /// was wrong with it. Not its GLB.
-    async fn save(&self, dir: &str, v: &ModelVerdict, model: Option<Value>) -> Result<(), String> {
+    async fn save(
+        &self,
+        dir: &str,
+        v: &ModelVerdict,
+        model: Option<Value>,
+        rig: Option<&Value>,
+    ) -> Result<(), String> {
         let workdir = self.deps.workdir;
         if let Some(p) = &self.picture {
             write_model_bytes(workdir, &format!("{dir}picture.png"), &p.drawn.bytes).await?;
@@ -626,12 +809,16 @@ impl<'a> FromPicture<'a> {
                     "seed": p.drawn.seed,
                 },
                 "model": model,
+                "rig": rig,
             });
             let text = format!("{made:#}\n");
             write_model_bytes(workdir, &format!("{dir}made.json"), text.as_bytes()).await?;
         }
         if let Some(png) = &v.sheet_png {
             write_sheet_png(workdir, &format!("{dir}sheet.png"), png).await?;
+        }
+        if let Some(png) = &v.bend_png {
+            write_sheet_png(workdir, &format!("{dir}bend.png"), png).await?;
         }
         write_model_bytes(
             workdir,
@@ -641,8 +828,9 @@ impl<'a> FromPicture<'a> {
         .await
     }
 
-    /// Make this attempt's picture, GLB and sheet the entry's own.
-    async fn put_forward(&self, v: &ModelVerdict) -> Result<(), String> {
+    /// Make this attempt's picture, GLB and sheets the entry's own. One with a
+    /// skeleton is also kept apart from the file the clips will go into.
+    async fn put_forward(&self, v: &ModelVerdict, rigged: bool) -> Result<(), String> {
         let workdir = self.deps.workdir;
         if let Some(p) = &self.picture {
             let path = format!("{}picture.png", self.files.dir);
@@ -650,12 +838,67 @@ impl<'a> FromPicture<'a> {
         }
         if let Some(glb) = &v.glb {
             write_model_bytes(workdir, &self.files.glb, glb).await?;
+            let bend = format!("{}bend.png", self.files.dir);
+            let skeleton = rigged_path(self.entry);
+            // What an earlier best, or an earlier run, left is not this model's.
+            for stale in [&bend, &skeleton] {
+                let _ = tokio::fs::remove_file(workdir.join(stale)).await;
+            }
+            if rigged {
+                write_model_bytes(workdir, &skeleton, glb).await?;
+            }
+            if let Some(png) = &v.bend_png {
+                write_sheet_png(workdir, &bend, png).await?;
+            }
         }
         if let Some(png) = &v.sheet_png {
             write_sheet_png(workdir, &self.files.sheet, png).await?;
         }
         Ok(())
     }
+}
+
+/// The seed after `last`: the same one would give the same thing again.
+fn next_seed(last: Option<u64>) -> Option<u64> {
+    last.map(|s| (s + 1) % (MAX_MODEL3D_SEED + 1))
+}
+
+/// Add the lines that aren't there yet.
+fn add_new(lines: &mut Vec<String>, more: Vec<String>) {
+    for line in more {
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+}
+
+/// The stretched edges of a skeleton no bend test ran on: worse than any.
+const UNTESTED: u32 = u32::MAX;
+
+/// What keeps a judged skeleton from use, and the edges that stretch too far
+/// in its worst pose.
+fn rig_problems(v: &ModelVerdict) -> (Vec<String>, u32) {
+    let mut problems = v.problems.clone();
+    let Some(bend) = &v.bend else {
+        // The check's own problem says why, when there is one.
+        if problems.is_empty() {
+            problems.push("The skeleton could not be tested: the model has none.".into());
+        }
+        return (problems, UNTESTED);
+    };
+    if !bend.humanoid {
+        problems.push("The skeleton is not human-like, so its bones have no names.".into());
+    }
+    let worst = bend.poses.iter().max_by_key(|(_, stretched)| *stretched);
+    let stretched = worst.map_or(0, |(_, n)| *n);
+    if let Some((pose, n)) = worst.filter(|(_, n)| *n > BEND_LIMIT) {
+        problems.push(format!(
+            "It tears in the bend test: {n} edges stretch too far in the pose \"{pose}\" (at \
+             most {BEND_LIMIT} may). Parts that should be apart, such as an arm and the chest, \
+             are joined."
+        ));
+    }
+    (problems, stretched)
 }
 
 /// A pass that ended with no model, and why.
@@ -665,7 +908,7 @@ fn failed(why: String) -> Outcome {
             problems: vec![why],
             ..ModelVerdict::default()
         },
-        model: None,
+        ..Outcome::default()
     }
 }
 

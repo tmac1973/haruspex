@@ -10,13 +10,17 @@ use crate::jobs::pipelines::asset_generation::deps::fake::FakeTurns;
 use crate::jobs::pipelines::asset_generation::deps::fake_images::{drawn, FakeImages};
 use crate::jobs::pipelines::model_generation::attempts::fakes::{fail, pass, ScriptedJudge, PNG};
 use crate::jobs::pipelines::model_generation::spec::fixtures::{entry, prop};
-use crate::model_judge::HeldBy;
+use crate::model_judge::{HeldBy, ModelBend};
 
-/// A 3D server that gives the queued answers, then a good model each time.
+type Answers = Mutex<VecDeque<Result<Made3d, String>>>;
+
+/// A 3D server that gives the queued answers, then a good one each time.
 #[derive(Default)]
 struct Models {
-    queue: Mutex<VecDeque<Result<Made3d, String>>>,
+    queue: Answers,
     requests: Mutex<Vec<Model3dRequest>>,
+    rigs: Answers,
+    rig_requests: Mutex<Vec<RigRequest>>,
     off: bool,
 }
 
@@ -56,12 +60,41 @@ impl JobModel3dHost for Models {
 
     async fn rig(
         &self,
-        _: RigRequest,
+        request: RigRequest,
         _: &CancellationToken,
-        _: OnPhase<'_>,
+        on: OnPhase<'_>,
     ) -> Result<Made3d, String> {
-        unreachable!("this phase rigs nothing")
+        on("Finding the bones");
+        let seed = request.seed.unwrap_or(50);
+        self.rig_requests.lock().unwrap().push(request);
+        let next = self.rigs.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| {
+            Ok(Made3d {
+                bones: Some(52),
+                humanoid: true,
+                ..made(seed)
+            })
+        })
     }
+}
+
+/// A verdict on a skeleton whose worst pose stretches `edges` edges.
+fn bent(edges: u32, glb: u8) -> ModelVerdict {
+    ModelVerdict {
+        glb: Some(vec![glb]),
+        bend: Some(ModelBend {
+            humanoid: true,
+            poses: vec![("Sitting".into(), 2), ("Arms forward".into(), edges)],
+            ..ModelBend::default()
+        }),
+        bend_png: Some(PNG.into()),
+        ..pass()
+    }
+}
+
+/// The judge's answers, in order: each model, then each of its skeletons.
+fn judged(verdicts: Vec<ModelVerdict>) -> Arc<ScriptedJudge> {
+    ScriptedJudge::new(verdicts.into_iter().map(Ok).collect())
 }
 
 struct Bench {
@@ -129,6 +162,11 @@ impl Bench {
         seen.iter().map(|r| r.seed).collect()
     }
 
+    fn rig_seeds(&self) -> Vec<Option<u64>> {
+        let seen = self.models.rig_requests.lock().unwrap();
+        seen.iter().map(|r| r.seed).collect()
+    }
+
     /// Which picture each model was made from.
     fn pictures(&self) -> Vec<u8> {
         let seen = self.models.requests.lock().unwrap();
@@ -153,7 +191,16 @@ fn ogre() -> ModelEntry {
         made_from: MadeFrom::Picture,
         humanoid: true,
         parts: Vec::new(),
+        clips: Vec::new(),
         ..entry("ogre")
+    }
+}
+
+/// The ogre with a clip, so that it needs a skeleton.
+fn walker() -> ModelEntry {
+    ModelEntry {
+        clips: entry("ogre").clips,
+        ..ogre()
     }
 }
 
@@ -382,6 +429,15 @@ async fn a_look_that_fails_is_no_opinion_and_no_prompt_is_the_description() {
         .contains(description.trim_end_matches('.')));
 }
 
+#[test]
+fn only_a_character_is_to_be_dressed_and_bare_handed() {
+    let asked = |e: &ModelEntry| subject_question(e, None, None);
+    for words in ["Say nothing about weapons", "what covers the legs"] {
+        assert!(asked(&ogre()).contains(words), "{words}");
+        assert!(!asked(&barrel()).contains(words), "{words}");
+    }
+}
+
 #[tokio::test]
 async fn the_users_note_goes_into_the_picture() {
     let b = Bench::new(FakeTurns::new(false));
@@ -433,4 +489,127 @@ async fn both_servers_must_be_there() {
     assert_eq!(servers_ready(&on, &off).await, Err("off".into()));
     let none = servers_ready(&Drawing(None), &Models::default()).await;
     assert_eq!(none, Err(NO_IMAGE_MODEL.into()));
+}
+
+#[tokio::test]
+async fn a_model_with_clips_gets_a_skeleton_that_bends_well() {
+    let mut b = Bench::new(FakeTurns::new(false));
+    let mut rigged = bent(BEND_LIMIT, 5);
+    rigged.bend.as_mut().unwrap().warnings = vec!["2 bones move nothing.".into()];
+    b.judge = judged(vec![pass(), rigged]);
+    let (attempts, best) = b.run(&walker(), None, 1).await.unwrap();
+    assert!(attempts[0].done && best.done);
+    assert!(attempts[0]
+        .warnings
+        .contains(&"2 bones move nothing.".to_string()));
+    // The skeleton goes on the clean model, not on what the server made.
+    let asked = b.models.rig_requests.lock().unwrap()[0].clone();
+    assert_eq!(Some(asked.glb), pass().glb);
+    assert_eq!(asked.bone_names, BoneNames::Mixamo);
+    assert_eq!(b.read("ogre/ogre.glb").unwrap(), [5]);
+    assert_eq!(b.read("ogre/ogre.rigged.glb").unwrap(), [5]);
+    assert!(b.read("ogre/bend.png").is_some());
+    assert!(b.read("ogre/attempts/create-01/bend.png").is_some());
+    let how = b.read("ogre/attempts/create-01/made.json").unwrap();
+    let how: Value = serde_json::from_slice(&how).unwrap();
+    assert_eq!(how["rig"]["bones"], 52);
+    assert_eq!(how["rig"]["stretched_edges"], BEND_LIMIT);
+}
+
+#[tokio::test]
+async fn a_model_without_clips_gets_no_skeleton() {
+    let b = Bench::new(FakeTurns::new(false));
+    b.run(&ogre(), None, 1).await.unwrap();
+    assert!(b.rig_seeds().is_empty());
+    assert!(b.read("ogre/ogre.rigged.glb").is_none());
+}
+
+#[test]
+fn a_godot_project_gets_godots_bone_names() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(bone_names(dir.path()), BoneNames::Mixamo);
+    std::fs::write(dir.path().join("project.godot"), "").unwrap();
+    assert_eq!(bone_names(dir.path()), BoneNames::Godot);
+}
+
+#[tokio::test]
+async fn a_skeleton_that_tears_gets_one_more_seed() {
+    let mut b = Bench::new(FakeTurns::new(false));
+    b.judge = judged(vec![pass(), bent(40, 5), bent(3, 6)]);
+    let (attempts, _) = b.run(&walker(), None, 1).await.unwrap();
+    assert!(attempts[0].done);
+    assert_eq!(b.rig_seeds(), [None, Some(51)]);
+    assert_eq!(b.read("ogre/ogre.glb").unwrap(), [6]);
+}
+
+#[tokio::test]
+async fn when_both_tear_the_better_one_is_kept_and_the_model_is_made_again() {
+    let mut b = Bench::new(FakeTurns::new(false));
+    b.judge = judged(vec![pass(), bent(30, 5), bent(47, 6), pass(), bent(0, 7)]);
+    let (attempts, best) = b.run(&walker(), None, 2).await.unwrap();
+    assert!(!attempts[0].done);
+    let problem = &attempts[0].problems[0];
+    assert!(problem.contains("30 edges") && problem.contains("\"Arms forward\""));
+    assert_eq!(attempts[0].verdict.glb, Some(vec![5]));
+    // The same picture, another model.
+    assert_eq!((b.pictures(), b.seeds()), (vec![1, 1], vec![None, Some(8)]));
+    assert_eq!((best.n, best.done), (2, true));
+    assert_eq!(b.read("ogre/ogre.rigged.glb").unwrap(), [7]);
+}
+
+#[tokio::test]
+async fn a_skeleton_that_is_not_human_like_is_a_problem() {
+    let mut b = Bench::new(FakeTurns::new(false));
+    let mut animal = bent(0, 5);
+    animal.bend.as_mut().unwrap().humanoid = false;
+    b.judge = judged(vec![pass(), animal]);
+    let (_, best) = b.run(&walker(), None, 1).await.unwrap();
+    assert!(!best.done);
+    assert!(best.problems[0].contains("not human-like"));
+}
+
+#[tokio::test]
+async fn a_rigging_server_that_fails_costs_no_new_model() {
+    let mut b = Bench::new(FakeTurns::new(false));
+    b.models
+        .rigs
+        .lock()
+        .unwrap()
+        .push_back(Err("It is restarting.".into()));
+    b.judge = judged(vec![pass(), bent(0, 5)]);
+    let (attempts, best) = b.run(&walker(), None, 2).await.unwrap();
+    assert_eq!(
+        attempts[0].problems,
+        ["The skeleton could not be made: It is restarting."]
+    );
+    // Even so there is a model to load.
+    assert_eq!(attempts[0].verdict.glb, pass().glb);
+    assert_eq!(b.seeds().len(), 1);
+    assert!(best.done && best.n == 2);
+    assert_eq!(attempts[1].warnings, [NOBODY_LOOKED]);
+}
+
+#[tokio::test]
+async fn a_skeleton_beats_none_and_a_better_model_leaves_no_old_one_behind() {
+    // The first pass has one problem and no skeleton, the second one problem
+    // and a skeleton: it is the better.
+    let mut b = Bench::new(FakeTurns::new(false));
+    b.models.rigs.lock().unwrap().push_back(Err("off".into()));
+    b.judge = judged(vec![pass(), bent(40, 5), bent(41, 6)]);
+    let (_, best) = b.run(&walker(), None, 2).await.unwrap();
+    assert_eq!((best.n, best.done), (2, false));
+    assert_eq!(b.read("ogre/ogre.rigged.glb").unwrap(), [5]);
+
+    // A rebuild that makes no model leaves the old one whole.
+    b.models.queue.lock().unwrap().push_back(Err("off".into()));
+    b.run(&walker(), Some("taller"), 1).await.unwrap();
+    assert_eq!(b.read("ogre/ogre.glb").unwrap(), [5]);
+    assert_eq!(b.read("ogre/ogre.rigged.glb").unwrap(), [5]);
+
+    // A rebuild in the same folder that gets no skeleton takes the old away.
+    b.models.rigs.lock().unwrap().push_back(Err("off".into()));
+    b.judge = judged(vec![pass()]);
+    b.run(&walker(), Some("taller"), 1).await.unwrap();
+    assert_eq!(b.read("ogre/ogre.glb"), pass().glb);
+    assert!(b.read("ogre/ogre.rigged.glb").is_none() && b.read("ogre/bend.png").is_none());
 }

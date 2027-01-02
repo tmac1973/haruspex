@@ -27,8 +27,8 @@ use haruspex_core::job_model3d::{
 use haruspex_core::jobs::pipelines::model_generation::spec::{model_dir, ModelSpec};
 use haruspex_core::jobs::pipelines::model_generation::write::render_model_spec;
 use haruspex_core::model_judge::{
-    JudgeError, ModelClip, ModelEntry, ModelFiles, ModelJudge, ModelJudgeHost, ModelSource,
-    ModelStage, ModelVerdict,
+    JudgeError, ModelBend, ModelClip, ModelEntry, ModelFiles, ModelJudge, ModelJudgeHost,
+    ModelSource, ModelStage, ModelVerdict,
 };
 use haruspex_core::tools::{
     ApprovalDecision, ApprovalRequest, HostToolBridge, InteractionDelegate, QuestionImage,
@@ -531,11 +531,15 @@ impl JobModel3dHost for Studio {
 
     async fn rig(
         &self,
-        _: RigRequest,
+        request: RigRequest,
         _: &CancellationToken,
         _: OnPhase<'_>,
     ) -> Result<Made3d, String> {
-        Err("no rigging here".into())
+        assert_eq!(request.glb, b"ogre");
+        Ok(Made3d {
+            glb: b"raw rig".to_vec(),
+            ..Made3d::default()
+        })
     }
 }
 
@@ -552,7 +556,15 @@ async fn a_job_makes_its_characters_from_pictures_and_the_rest_in_code() {
               "held_by": { "title": "Ogre", "hand": "right" } }
         ]
     });
-    let judge = Judge::new(vec![pass(b"ogre"), pass(b"hammer")]);
+    let rigged = ModelVerdict {
+        bend: Some(ModelBend {
+            humanoid: true,
+            poses: vec![("Sitting".into(), 0)],
+            ..ModelBend::default()
+        }),
+        ..pass(b"rigged ogre")
+    };
+    let judge = Judge::new(vec![pass(b"ogre"), rigged, pass(b"hammer")]);
     let script = vec![
         call("submit_model_spec", submitted),
         call(
@@ -586,7 +598,9 @@ async fn a_job_makes_its_characters_from_pictures_and_the_rest_in_code() {
     assert_eq!(h.llm.tool_names(1), ["submit_picture_prompt"]);
     assert_eq!(studio.made.load(Ordering::SeqCst), 1);
     let dir = ws.join(model_dir("ogre"));
-    assert_eq!(std::fs::read(dir.join("ogre.glb")).unwrap(), b"ogre");
+    for name in ["ogre.glb", "ogre.rigged.glb"] {
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"rigged ogre");
+    }
     assert_eq!(std::fs::read(dir.join("picture.png")).unwrap(), b"picture");
     assert!(ws.join(model_dir("hammer")).join("hammer.glb").is_file());
     // No clips yet, and the report says so rather than leaving it out.
