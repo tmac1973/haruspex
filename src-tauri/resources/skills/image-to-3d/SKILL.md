@@ -117,6 +117,9 @@ height is its length. In the game, attach it to the hand bone: a
 `BoneAttachment3D` in Godot, `handBone.add(item)` in three.js. Then set its
 position and turn there.
 
+For a Godot project, read `godot.md` in this skill with `read_skill_file` before
+importing a rigged model, or to play one clip on several characters.
+
 ## Finish
 
 List the files: the picture, the clean model and the rigged one, with the
