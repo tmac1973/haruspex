@@ -42,7 +42,8 @@ pub enum McpToolPolicy {
     /// Nothing: it asks as any tool does.
     #[default]
     Usual,
-    /// Asked about every time (`alwaysAskTools`).
+    /// Asked about every time, unless the server's own rule lets it run, and
+    /// never run with nobody to ask (`alwaysAskTools`).
     AlwaysAsk,
     /// Runs without a question on the app the project deploys to, and is
     /// asked about every time elsewhere (`projectTools`).

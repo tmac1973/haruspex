@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use haruspex_core::db::{DeployTarget, UserDb};
+use haruspex_core::db::{DeployTarget, InstanceDb, UserDb};
 use haruspex_core::prompts::{DeployNote, PushBy};
 use haruspex_core::scope::UserScopes;
 use haruspex_core::sync_util::LockExt;
@@ -41,10 +41,15 @@ const NOTE_WAIT: Duration = Duration::from_secs(3);
 const FACTS_WAIT: Duration = Duration::from_secs(15);
 const GIT_WAIT: Duration = Duration::from_secs(10);
 
+const AUTO_APPROVE: &str = "codeAutoApprove";
+
 const TOUCHES: &str =
     "changes pb_migrations or pb_hooks, which reaches the live site's data: it shares the preview's";
 const MAY_TOUCH: &str =
     "may push a database change, which would reach the live site's data: it shares the preview's";
+const NOT_ITS_APP: &str = "This project doesn't deploy to that app.";
+const EXEC_LIVE: &str =
+    "The app is published, and its container also holds the live site's files and data.";
 const RESTART: &str = "The live site may share the preview's data, and a restart applies waiting \
      migrations to it.";
 
@@ -195,6 +200,39 @@ impl DeployRules {
         })
     }
 
+    /// The app the caller's project deploys to, when `args` names it.
+    async fn own_target(
+        &self,
+        info: &McpToolInfo,
+        args: &Value,
+        caller: &DeployCaller,
+    ) -> Option<DeployTarget> {
+        let app = args.get("app").and_then(Value::as_str);
+        let target = self.target(caller).await?;
+        (target.server_id == info.server_id && Some(target.app.as_str()) == app).then_some(target)
+    }
+
+    /// A command in the container of the project's app runs as one on this
+    /// computer does, with "Auto-approve commands" on. Only until the app is
+    /// published: preview and live share the container.
+    async fn exec(&self, info: &McpToolInfo, args: &Value, caller: &DeployCaller) -> DeployRule {
+        let ask = |why: Option<&str>| DeployRule::Ask {
+            why: why.map(str::to_string),
+            args: args.clone(),
+        };
+        let Some(target) = self.own_target(info, args, caller).await else {
+            return ask(Some(NOT_ITS_APP));
+        };
+        if !auto_approves(self.scopes.instance()) {
+            return ask(None);
+        }
+        match status(&self.deploy, &target, FACTS_WAIT).await {
+            Some(s) if s.live_commit.is_none() => DeployRule::Run,
+            Some(_) => ask(Some(EXEC_LIVE)),
+            None => ask(None),
+        }
+    }
+
     async fn project_tool(
         &self,
         info: &McpToolInfo,
@@ -214,13 +252,8 @@ impl DeployRules {
                 _ => ask(Some("This session didn't start that job.")),
             };
         }
-        let app = args.get("app").and_then(Value::as_str);
-        let target = self
-            .target(caller)
-            .await
-            .filter(|t| t.server_id == info.server_id && Some(t.app.as_str()) == app);
-        let Some(target) = target else {
-            return ask(Some("This project doesn't deploy to that app."));
+        let Some(target) = self.own_target(info, args, caller).await else {
+            return ask(Some(NOT_ITS_APP));
         };
         if info.tool_name == "app_restart" && shares_live_data(&self.deploy, &target).await {
             return ask(Some(RESTART));
@@ -372,6 +405,7 @@ impl DeployHost for DeployRules {
         match (info.policy, info.tool_name.as_str()) {
             (McpToolPolicy::AlwaysAsk, "app_promote") => self.promote(info, args).await,
             (McpToolPolicy::AlwaysAsk, "app_rollback") => self.rollback(info, args).await,
+            (McpToolPolicy::AlwaysAsk, "app_exec") => Ok(self.exec(info, args, caller).await),
             (McpToolPolicy::Project, _) => Ok(self.project_tool(info, args, caller).await),
             _ => Ok(DeployRule::Ask {
                 why: None,
@@ -434,6 +468,14 @@ impl DeployHost for DeployRules {
             }
         }
     }
+}
+
+/// Settings → Code → Auto-approve commands.
+fn auto_approves(db: &InstanceDb) -> bool {
+    let section = haruspex_core::settings::section_for_app_key(AUTO_APPROVE);
+    let saved = haruspex_core::settings::get_section_value(db, section);
+    let saved = saved.ok().flatten();
+    saved.and_then(|s| s.get(AUTO_APPROVE)?.as_bool()) == Some(true)
 }
 
 /// The app's state, from the server it was made on.

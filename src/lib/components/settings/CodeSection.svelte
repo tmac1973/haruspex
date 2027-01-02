@@ -270,7 +270,7 @@
 		<h2>Auto-approve commands</h2>
 		<label
 			class="toggle-row"
-			title="When off, a command the risk check flags (sudo, destructive deletes, a pipe to a shell) asks first. A command that reaches outside the project always asks."
+			title="When off, a command the risk check flags (sudo, destructive deletes, a pipe to a shell) asks first. A command that reaches outside the project always asks. Tools of MCP servers have their own approvals; only App Toolchest's app_exec follows this, on the session's own app until it is published."
 		>
 			<input type="checkbox" bind:checked={codeAutoApprove} onchange={persistAutoApprove} />
 			<span>Run risk-flagged commands without prompting</span>
