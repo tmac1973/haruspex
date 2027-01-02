@@ -35,6 +35,13 @@ export interface ModelClip {
 	action: string;
 }
 
+export interface HeldBy {
+	/** The holder's id. */
+	id: string;
+	/** `left` or `right`; validation names anything else. */
+	hand: string;
+}
+
 export interface ModelEntry {
 	/** A slug, unique in the spec. Assigned by the runner, never by the model. */
 	id: string;
@@ -43,8 +50,15 @@ export interface ModelEntry {
 	description: string;
 	/** Overall height, so a set of models comes out at one scale. */
 	height_m: number;
+	/** `code` or `picture`, which a 3D server turns into a model; unset is code. */
+	made_from?: string;
+	/** A human-like body: what lets a model made from a picture have clips. */
+	body?: 'humanoid';
+	/** Who holds it, for an item of its own such as a weapon. */
+	held_by?: HeldBy;
 	/**
-	 * Pivot names the animator relies on. Empty for a static prop.
+	 * Pivot names the animator relies on. Empty for a static prop, and for a
+	 * model made from a picture, which has none.
 	 */
 	parts: string[];
 	/** Empty when the entry has no animation stage. */

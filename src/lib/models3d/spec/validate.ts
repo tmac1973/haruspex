@@ -34,7 +34,47 @@ export function validateModelSpec(spec: ModelSpec): string[] {
 		}
 		if (seen.has(e.id)) problems.push(`${at}: duplicate id.`);
 		seen.add(e.id);
-		problems.push(...entryProblems(at, e));
+		problems.push(...entryProblems(at, e), ...heldProblems(at, e, spec));
+	}
+	return problems;
+}
+
+/** What is wrong with who holds an item. */
+function heldProblems(at: string, e: ModelEntry, spec: ModelSpec): string[] {
+	const held = e.held_by;
+	if (!held) return [];
+	const problems: string[] = [];
+	if (held.id === e.id) problems.push(`${at}: held_by names the model itself.`);
+	else if (!spec.entries.some((o) => o.id === held.id)) {
+		problems.push(`${at}: held_by names "${held.id}", which is not in the spec.`);
+	}
+	if (held.hand !== 'left' && held.hand !== 'right') {
+		problems.push(`${at}: held_by needs a hand, "left" or "right".`);
+	}
+	return problems;
+}
+
+/** What is wrong with how a model is made, for the parts and clips it has. */
+function routeProblems(at: string, e: ModelEntry): string[] {
+	const from = e.made_from ?? 'code';
+	if (from === 'code') {
+		// The animator moves named pivots; with none there is nothing to move.
+		return e.clips.length > 0 && e.parts.length === 0
+			? [`${at}: has clips but no parts for them to move.`]
+			: [];
+	}
+	if (from !== 'picture') {
+		return [`${at}: made_from is "${from}"; it must be "code" or "picture".`];
+	}
+	const problems: string[] = [];
+	if (e.parts.length > 0) {
+		problems.push(`${at}: a model made from a picture has no parts to name. Leave parts empty.`);
+	}
+	// Only a human-like model gets bones an animator can address.
+	if (e.clips.length > 0 && e.body !== 'humanoid') {
+		problems.push(
+			`${at}: has clips, so it can only be made from a picture with "body": "humanoid". Make any other model that moves from code.`
+		);
 	}
 	return problems;
 }
@@ -68,10 +108,7 @@ function entryProblems(at: string, e: ModelEntry): string[] {
 			);
 		}
 	}
-	// The animator moves named pivots; with none there is nothing to move.
-	if (e.clips.length > 0 && e.parts.length === 0) {
-		problems.push(`${at}: has clips but no parts for them to move.`);
-	}
+	problems.push(...routeProblems(at, e));
 
 	const dir = e.dir.replace(/\\/g, '/');
 	if (!dir.startsWith('assets/')) {

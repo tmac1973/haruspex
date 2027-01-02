@@ -11,7 +11,7 @@
 use serde_json::Value;
 
 pub use crate::jobs::pipelines::asset_generation::derive::{is_id, slugify, unique_id};
-pub use crate::model_judge::{ModelClip, ModelEntry, ModelFiles};
+pub use crate::model_judge::{HeldBy, MadeFrom, ModelClip, ModelEntry, ModelFiles};
 
 /// Where the spec lives when the job names no path.
 pub const DEFAULT_MODELS_SPEC_PATH: &str = "assets/haruspex-models.json";
@@ -222,6 +222,28 @@ fn string_or_empty(v: Option<&Value>) -> String {
     v.and_then(Value::as_str).unwrap_or("").to_string()
 }
 
+/// `made_from` as the file says it; one that says nothing is code.
+pub fn made_from_of(v: Option<&Value>) -> MadeFrom {
+    match v.and_then(Value::as_str) {
+        None | Some("" | "code") => MadeFrom::Code,
+        Some("picture") => MadeFrom::Picture,
+        Some(other) => MadeFrom::Other(other.to_string()),
+    }
+}
+
+/// Whether `body` says the model is human-like.
+pub fn humanoid_of(v: Option<&Value>) -> bool {
+    v.and_then(Value::as_str) == Some("humanoid")
+}
+
+fn parse_held_by(v: Option<&Value>) -> Option<HeldBy> {
+    let h = v?.as_object()?;
+    Some(HeldBy {
+        id: string_or_empty(h.get("id")),
+        hand: string_or_empty(h.get("hand")),
+    })
+}
+
 /// A number as it is, or NaN for anything else (`numberOrNaN`). NaN stands
 /// for "absent", so validation reports it rather than a quiet zero.
 fn number_or_nan(v: Option<&Value>) -> f64 {
@@ -267,6 +289,9 @@ fn parse_entry(raw: &Value) -> Option<ModelEntry> {
         title: string_or_empty(e.get("title")),
         description: string_or_empty(e.get("description")),
         height_m: number_or_nan(e.get("height_m")),
+        made_from: made_from_of(e.get("made_from")),
+        humanoid: humanoid_of(e.get("body")),
+        held_by: parse_held_by(e.get("held_by")),
         parts,
         clips,
         dir,
@@ -319,6 +344,7 @@ pub(crate) mod fixtures {
             parts: vec!["head".into(), "tail".into()],
             clips: vec![walk()],
             dir: model_dir(id),
+            ..ModelEntry::default()
         }
     }
 
@@ -441,6 +467,31 @@ mod tests {
         };
         assert_eq!(air(&s), vec![Some(true), None]);
         assert_eq!(air(&ok(&render_model_spec(&s))), vec![Some(true), None]);
+    }
+
+    #[test]
+    fn reads_how_a_model_is_made_and_who_holds_it_and_writes_it_back() {
+        let s = ok(r#"{"entries":[
+            {"id":"ogre","height_m":2.3,"made_from":"picture","body":"humanoid"},
+            {"id":"hammer","height_m":1.4,"held_by":{"id":"ogre","hand":"right"}},
+            {"id":"rock","height_m":1,"made_from":"clay","body":"blob","held_by":"ogre"}
+        ]}"#);
+        let [ogre, hammer, rock] = &s.entries[..] else {
+            panic!("three entries");
+        };
+        assert_eq!((&ogre.made_from, ogre.humanoid), (&MadeFrom::Picture, true));
+        assert_eq!(ogre.held_by, None);
+        assert_eq!(hammer.made_from, MadeFrom::Code);
+        assert_eq!(
+            hammer.held_by,
+            Some(HeldBy {
+                id: "ogre".into(),
+                hand: "right".into()
+            })
+        );
+        assert_eq!(rock.made_from, MadeFrom::Other("clay".into()));
+        assert_eq!((rock.humanoid, &rock.held_by), (false, &None));
+        assert_eq!(ok(&render_model_spec(&s)).entries[..2], s.entries[..2]);
     }
 
     #[test]

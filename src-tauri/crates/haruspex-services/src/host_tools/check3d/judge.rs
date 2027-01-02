@@ -255,6 +255,7 @@ mod tests {
             parts: vec!["Lid".into()],
             clips: Vec::new(),
             dir: "assets/generated/model/crate/".into(),
+            ..ModelEntry::default()
         }
     }
 
@@ -427,6 +428,7 @@ mod tests {
             parts: vec!["Lid".into()],
             clips: Vec::new(),
             dir: "assets/generated/model/crate/".into(),
+            ..ModelEntry::default()
         };
         let files = files();
         std::fs::create_dir_all(dir.path().join(&files.dir)).unwrap();

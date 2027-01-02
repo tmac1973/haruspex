@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::jobs::specs::assets::js_number_string;
 
-use super::spec::{ModelClip, ModelEntry, ModelSpec};
+use super::spec::{MadeFrom, ModelClip, ModelEntry, ModelSpec};
 
 /// A number as `JSON.stringify` writes it: as `String(n)` does, but `null`
 /// for NaN and the infinities.
@@ -66,30 +66,42 @@ fn render_clip(c: &ModelClip, indent: &str) -> String {
 fn render_entry(e: &ModelEntry, indent: &str) -> String {
     let inner = format!("{indent}  ");
     let clip_indent = format!("{inner}  ");
-    json_object(
-        vec![
-            ("id", json_string(&e.id)),
-            ("title", json_string(&e.title)),
-            ("description", json_string(&e.description)),
-            ("height_m", json_number(e.height_m)),
-            (
-                "parts",
-                json_array(e.parts.iter().map(|p| json_string(p)).collect(), &inner),
+    let mut fields = vec![
+        ("id", json_string(&e.id)),
+        ("title", json_string(&e.title)),
+        ("description", json_string(&e.description)),
+    ];
+    // Left out when they say nothing, so a spec of code-made models reads as
+    // it did before there was a choice.
+    if e.made_from != MadeFrom::Code {
+        fields.push(("made_from", json_string(e.made_from.name())));
+    }
+    if e.humanoid {
+        fields.push(("body", json_string("humanoid")));
+    }
+    fields.push(("height_m", json_number(e.height_m)));
+    if let Some(h) = &e.held_by {
+        let held = vec![("id", json_string(&h.id)), ("hand", json_string(&h.hand))];
+        fields.push(("held_by", json_object(held, &inner)));
+    }
+    fields.extend([
+        (
+            "parts",
+            json_array(e.parts.iter().map(|p| json_string(p)).collect(), &inner),
+        ),
+        (
+            "clips",
+            json_array(
+                e.clips
+                    .iter()
+                    .map(|c| render_clip(c, &clip_indent))
+                    .collect(),
+                &inner,
             ),
-            (
-                "clips",
-                json_array(
-                    e.clips
-                        .iter()
-                        .map(|c| render_clip(c, &clip_indent))
-                        .collect(),
-                    &inner,
-                ),
-            ),
-            ("dir", json_string(&e.dir)),
-        ],
-        indent,
-    )
+        ),
+        ("dir", json_string(&e.dir)),
+    ]);
+    json_object(fields, indent)
 }
 
 /// The file text (`renderModelSpec`): `JSON.stringify(spec, null, 2)` in a

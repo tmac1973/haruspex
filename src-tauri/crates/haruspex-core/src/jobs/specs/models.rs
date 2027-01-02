@@ -16,6 +16,7 @@ use crate::jobs::pipelines::model_generation::derive::derive_plan_model_spec as 
 use crate::jobs::pipelines::model_generation::validate::validate_model_spec;
 use crate::jobs::pipelines::model_generation::write::render_model_spec;
 
+pub use crate::jobs::pipelines::model_generation::route::ModelsFrom;
 pub use crate::jobs::pipelines::model_generation::spec::{MAX_ENTRIES, RIG_PARTS_LINES};
 pub use crate::jobs::pipelines::model_generation::tools::{
     submit_plan_model_spec_tool, SUBMIT_PLAN_MODEL_SPEC_TOOL,
@@ -46,9 +47,10 @@ pub struct DerivedModelSpec {
 /// A spec from guided planning's models stage, checked and rendered.
 ///
 /// The ids are the plan's, so they are checked rather than slugified. A refused
-/// id, or a second entry with the same id, goes to `rejected` instead.
+/// id, or a second entry with the same id, goes to `rejected` instead. Every model
+/// is made in code: planning has no choice of its own yet.
 pub fn derive_plan_model_spec(payload: &Value) -> DerivedModelSpec {
-    let derived = derive_spec(payload);
+    let derived = derive_spec(payload, ModelsFrom::Code);
     let spec = derived.spec;
     let problems = if spec.entries.is_empty() {
         Vec::new()
@@ -255,7 +257,7 @@ mod tests {
 
     #[test]
     fn offers_the_plan_tool_with_an_id() {
-        let tool = submit_plan_model_spec_tool();
+        let tool = submit_plan_model_spec_tool(ModelsFrom::Code);
         assert_eq!(tool.function.name, SUBMIT_PLAN_MODEL_SPEC_TOOL);
         let items = &tool.function.parameters["properties"]["entries"]["items"];
         assert_eq!(

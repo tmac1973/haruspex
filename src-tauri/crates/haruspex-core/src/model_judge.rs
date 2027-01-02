@@ -36,8 +36,40 @@ pub struct ModelClip {
     pub action: String,
 }
 
+/// Which way a model is made.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum MadeFrom {
+    /// A build module the creation model writes. An entry that says nothing.
+    #[default]
+    Code,
+    /// A reference picture, turned into a model by a 3D server.
+    Picture,
+    /// What a file says and the job doesn't know, for validation to name.
+    Other(String),
+}
+
+impl MadeFrom {
+    /// The name the file uses.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Code => "code",
+            Self::Picture => "picture",
+            Self::Other(s) => s,
+        }
+    }
+}
+
+/// Who holds an item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldBy {
+    /// The holder's id.
+    pub id: String,
+    /// `left` or `right`; validation names anything else.
+    pub hand: String,
+}
+
 /// One model of the spec.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModelEntry {
     /// A slug, unique in the spec. The runner assigns it, never the model.
     pub id: String,
@@ -46,7 +78,14 @@ pub struct ModelEntry {
     pub description: String,
     /// Overall height, so a set of models comes out at one scale.
     pub height_m: f64,
-    /// Pivot names the animator relies on. Empty for a static prop.
+    pub made_from: MadeFrom,
+    /// Whether its body is human-like (`"body": "humanoid"`), so that one made
+    /// from a picture can get a skeleton.
+    pub humanoid: bool,
+    /// Who holds it, for an item of its own such as a weapon.
+    pub held_by: Option<HeldBy>,
+    /// Pivot names the animator relies on. Empty for a static prop, and for a
+    /// model made from a picture, which has none.
     pub parts: Vec<String>,
     /// Empty when the entry has no animation stage.
     pub clips: Vec<ModelClip>,
@@ -325,6 +364,7 @@ mod tests {
                 },
             ],
             dir: "assets/generated/model/fox/".into(),
+            ..ModelEntry::default()
         }
     }
 

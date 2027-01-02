@@ -7,6 +7,7 @@ use crate::jobs::chain_model::{parse_chain_model, ModelColumns};
 use crate::jobs::pipelines::asset_generation::config::parse_model_columns;
 use crate::jobs::specs::assets::js_trim;
 
+use super::route::ModelsFrom;
 use super::spec::DEFAULT_MODELS_SPEC_PATH;
 
 /// Whether the run stops after creation for a review.
@@ -41,6 +42,9 @@ pub struct ModelGenerationConfig {
     pub create_model: Option<ModelColumns>,
     /// The model that writes the clips. `None` is the job's own.
     pub animate_model: Option<ModelColumns>,
+    /// Which models the spec this job writes has made from pictures. Not in
+    /// the editor yet.
+    pub models_from: ModelsFrom,
     /// Offer the creation model the code-drawn texture tool. Off by default.
     pub allow_textures: bool,
     /// Let the creation model vary colours with `kit.createNoise`. Off by
@@ -103,6 +107,7 @@ impl ModelGenerationConfig {
             },
             create_model: get("create_model").and_then(parse_chain_model),
             animate_model: get("animate_model").and_then(parse_chain_model),
+            models_from: ModelsFrom::parse(get("models_from").and_then(Value::as_str)),
             // Opt-in: only an explicit true turns it on.
             allow_textures: get("allow_textures").and_then(Value::as_bool) == Some(true),
             noise_colour: get("noise_colour").and_then(Value::as_bool) == Some(true),
@@ -167,6 +172,7 @@ mod tests {
                 run_mode: ModelRunMode::Attended,
                 create_model: None,
                 animate_model: None,
+                models_from: ModelsFrom::Code,
                 allow_textures: false,
                 noise_colour: false,
                 create_turns: DEFAULT_STAGE_TURNS,
@@ -198,6 +204,17 @@ mod tests {
             ModelRunMode::Attended
         );
         assert_eq!(cfg(r#"{"run_mode": 1}"#).run_mode, ModelRunMode::Attended);
+    }
+
+    #[test]
+    fn reads_what_to_make_from_pictures() {
+        let from = |json| cfg(json).models_from;
+        assert_eq!(
+            from(r#"{"models_from": "characters"}"#),
+            ModelsFrom::Characters
+        );
+        assert_eq!(from(r#"{"models_from": "all"}"#), ModelsFrom::All);
+        assert_eq!(from(r#"{"models_from": true}"#), ModelsFrom::Code);
     }
 
     #[test]

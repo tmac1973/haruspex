@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use crate::jobs::specs::assets::{js_number_string, js_trim};
 
 use super::spec::{
-    is_id, is_part, ModelEntry, ModelSpec, MAX_CLIP_SECONDS, MAX_ENTRIES, MAX_HEIGHT_M,
+    is_id, is_part, MadeFrom, ModelEntry, ModelSpec, MAX_CLIP_SECONDS, MAX_ENTRIES, MAX_HEIGHT_M,
     MIN_CLIP_SECONDS, MIN_HEIGHT_M,
 };
 
@@ -36,8 +36,61 @@ pub fn validate_model_spec(spec: &ModelSpec) -> Vec<String> {
             problems.push(format!("{at}: duplicate id."));
         }
         problems.extend(entry_problems(at, e));
+        problems.extend(held_problems(at, e, spec));
     }
     problems
+}
+
+/// What is wrong with who holds an item.
+fn held_problems(at: &str, e: &ModelEntry, spec: &ModelSpec) -> Vec<String> {
+    let Some(held) = &e.held_by else {
+        return Vec::new();
+    };
+    let mut problems = Vec::new();
+    if held.id == e.id {
+        problems.push(format!("{at}: held_by names the model itself."));
+    } else if !spec.entries.iter().any(|o| o.id == held.id) {
+        problems.push(format!(
+            "{at}: held_by names \"{}\", which is not in the spec.",
+            held.id
+        ));
+    }
+    if !matches!(held.hand.as_str(), "left" | "right") {
+        problems.push(format!(
+            "{at}: held_by needs a hand, \"left\" or \"right\"."
+        ));
+    }
+    problems
+}
+
+/// What is wrong with how a model is made, for the parts and clips it has.
+fn route_problems(at: &str, e: &ModelEntry) -> Vec<String> {
+    match &e.made_from {
+        // The animator moves named pivots; with none there is nothing to move.
+        MadeFrom::Code if !e.clips.is_empty() && e.parts.is_empty() => {
+            vec![format!("{at}: has clips but no parts for them to move.")]
+        }
+        MadeFrom::Code => Vec::new(),
+        MadeFrom::Picture => {
+            let mut problems = Vec::new();
+            if !e.parts.is_empty() {
+                problems.push(format!(
+                    "{at}: a model made from a picture has no parts to name. Leave parts empty."
+                ));
+            }
+            // Only a human-like model gets bones an animator can address.
+            if !e.clips.is_empty() && !e.humanoid {
+                problems.push(format!(
+                    "{at}: has clips, so it can only be made from a picture with \"body\": \
+                     \"humanoid\". Make any other model that moves from code."
+                ));
+            }
+            problems
+        }
+        MadeFrom::Other(s) => vec![format!(
+            "{at}: made_from is \"{s}\"; it must be \"code\" or \"picture\"."
+        )],
+    }
 }
 
 /// What is wrong with one entry's size, parts, clips and folder.
@@ -81,10 +134,7 @@ fn entry_problems(at: &str, e: &ModelEntry) -> Vec<String> {
             ));
         }
     }
-    // The animator moves named pivots; with none there is nothing to move.
-    if !e.clips.is_empty() && e.parts.is_empty() {
-        problems.push(format!("{at}: has clips but no parts for them to move."));
-    }
+    problems.extend(route_problems(at, e));
 
     let dir = e.dir.replace('\\', "/");
     if !dir.starts_with("assets/") {
@@ -105,8 +155,10 @@ fn entry_problems(at: &str, e: &ModelEntry) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::jobs::pipelines::model_generation::spec::fixtures::{entry, spec, spec_of, walk};
-    use crate::jobs::pipelines::model_generation::spec::model_dir;
+    use crate::jobs::pipelines::model_generation::spec::fixtures::{
+        entry, prop, spec, spec_of, walk,
+    };
+    use crate::jobs::pipelines::model_generation::spec::{model_dir, HeldBy};
 
     /// The problems for a spec holding just this one entry.
     fn problems_for(f: impl FnOnce(&mut ModelEntry)) -> Vec<String> {
@@ -189,6 +241,56 @@ mod tests {
     #[test]
     fn wants_a_part_for_clips_to_move() {
         assert!(first(problems_for(|e| e.parts.clear())).contains("no parts"));
+    }
+
+    #[test]
+    fn a_picture_made_model_moves_only_with_a_human_like_body() {
+        let made = |f: fn(&mut ModelEntry)| {
+            problems_for(|e| {
+                e.made_from = MadeFrom::Picture;
+                e.parts.clear();
+                f(e);
+            })
+        };
+        assert!(made(|e| e.humanoid = true).is_empty());
+        assert!(made(|e| e.clips.clear()).is_empty());
+        assert!(first(made(|_| {})).contains("\"body\": \"humanoid\""));
+        assert_eq!(
+            made(|e| {
+                e.humanoid = true;
+                e.parts = vec!["Head".into()];
+            }),
+            ["fox: a model made from a picture has no parts to name. Leave parts empty."]
+        );
+        assert_eq!(
+            problems_for(|e| e.made_from = MadeFrom::Other("clay".into())),
+            ["fox: made_from is \"clay\"; it must be \"code\" or \"picture\"."]
+        );
+    }
+
+    #[test]
+    fn an_item_is_held_in_a_hand_of_another_model() {
+        let held = |id: &str, hand: &str| {
+            let mut axe = prop("axe", "Axe");
+            axe.held_by = Some(HeldBy {
+                id: id.into(),
+                hand: hand.into(),
+            });
+            validate_model_spec(&spec_of(vec![axe, entry("fox")]))
+        };
+        assert!(held("fox", "left").is_empty());
+        assert_eq!(
+            held("axe", "left"),
+            ["axe: held_by names the model itself."]
+        );
+        assert_eq!(
+            held("ogre", "right"),
+            ["axe: held_by names \"ogre\", which is not in the spec."]
+        );
+        assert_eq!(
+            held("fox", "paw"),
+            ["axe: held_by needs a hand, \"left\" or \"right\"."]
+        );
     }
 
     #[test]

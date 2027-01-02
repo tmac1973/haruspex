@@ -30,6 +30,7 @@ describe('parseModelGenerationConfig', () => {
 			create_model: null,
 			animate_model: null,
 			allow_textures: false,
+			models_from: 'code',
 			noise_colour: false,
 			create_turns: DEFAULT_STAGE_TURNS,
 			animate_turns: DEFAULT_STAGE_TURNS,
@@ -51,6 +52,12 @@ describe('parseModelGenerationConfig', () => {
 		expect(cfg('{"run_mode": "unattended"}').run_mode).toBe('unattended');
 		expect(cfg('{"run_mode": "overnight"}').run_mode).toBe('attended');
 		expect(cfg('{"run_mode": 1}').run_mode).toBe('attended');
+	});
+
+	it('reads what to make from pictures, and anything else as code', () => {
+		expect(cfg('{"models_from": "characters"}').models_from).toBe('characters');
+		expect(cfg('{"models_from": "all"}').models_from).toBe('all');
+		expect(cfg('{"models_from": "pictures"}').models_from).toBe('code');
 	});
 
 	it('clamps the limits and rounds them to whole numbers', () => {

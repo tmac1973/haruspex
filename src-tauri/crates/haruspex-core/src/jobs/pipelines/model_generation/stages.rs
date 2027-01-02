@@ -12,6 +12,7 @@ use crate::inference::is_openrouter_url;
 use crate::jobs::chain_model::ModelColumns;
 
 use super::report::model_report_table;
+use super::route::add_idles;
 use super::spec::{parse_model_spec, ModelSpec};
 use super::state::{EntryState, EntryStatus};
 use super::validate::validate_model_spec;
@@ -130,7 +131,7 @@ pub fn derive_failed(problems: &[String]) -> String {
 /// that "fixes" someone's file by replacing it has destroyed the thing it
 /// was asked to work from.
 pub fn existing_spec(spec_path: &str, json: &str) -> Result<(ModelSpec, String), String> {
-    let spec = parse_model_spec(json).map_err(|errors| {
+    let mut spec = parse_model_spec(json).map_err(|errors| {
         format!(
             "The spec at {spec_path} could not be read:\n{}",
             errors.join("\n")
@@ -143,6 +144,8 @@ pub fn existing_spec(spec_path: &str, json: &str) -> Result<(ModelSpec, String),
             problems.join("\n")
         ));
     }
+    // For this run only: the file stays as its writer left it.
+    add_idles(&mut spec);
     let output = format!("{spec_path} — {}", spec_summary(&spec));
     Ok((spec, output))
 }
@@ -268,6 +271,15 @@ mod tests {
             "The spec at assets/haruspex-models.json could not be read:\nThe spec must be a \
              JSON object."
         );
+    }
+
+    #[test]
+    fn a_written_spec_keeps_its_routes_and_its_character_gets_an_idle() {
+        let json = r#"{"entries":[{"id":"ogre","height_m":2.3,"made_from":"picture",
+            "body":"humanoid","clips":[{"name":"Walk","seconds":1}]}]}"#;
+        let (s, line) = existing_spec("m.json", json).unwrap();
+        assert_eq!(s.entries[0].made_from.name(), "picture");
+        assert_eq!(line, "m.json — 1 model(s), 1 animated (Idle, Walk)");
     }
 
     #[test]
