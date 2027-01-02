@@ -1,9 +1,11 @@
 /**
- * The webview's saved keys, shared by every build of the app.
+ * The webview's saved keys, shared by every build of the app: the active tab,
+ * window positions and the like. Not the settings, which are in the database
+ * (`stores/settings/sqliteSync.ts`).
  *
  * `localStorage` is per origin, and a dev build (`http://localhost:1420`) and
  * a packaged one (`tauri://localhost`, `http://tauri.localhost` on Windows)
- * are different origins — so each used to keep its own settings. The real
+ * are different origins — so each used to keep its own. The real
  * store is now a file in the app data directory (`webview_store.rs`).
  *
  * {@link loadSavedItems} copies that file into `localStorage`. The client
@@ -30,6 +32,15 @@ function isTauri(): boolean {
 /** Every saved key starts with this; the Rust side refuses anything else. */
 const PREFIX = 'haruspex';
 
+/**
+ * The settings (`SETTINGS_KEY`), which {@link apply} leaves as they are. The
+ * file may still have a copy from before they moved to the database. Every
+ * window follows this `localStorage`, and an editor, preview or print window
+ * may not read the database: an old copy put here as one opened stayed, and
+ * the main window took it.
+ */
+const SETTINGS_KEY = 'haruspex-settings';
+
 /** Long enough for a cold disk, short enough that a wedged backend can't
  *  hold the window blank: past it the window runs on `localStorage`. */
 const LOAD_TIMEOUT_MS = 5000;
@@ -45,12 +56,13 @@ function localItems(): Items {
 	return items;
 }
 
-/** Make this origin's `localStorage` hold exactly `items` for our keys. */
+/** Make this origin's `localStorage` hold exactly `items` for our keys, bar the settings. */
 function apply(items: Items): void {
 	for (const key of Object.keys(localItems())) {
-		if (!(key in items)) localStorage.removeItem(key);
+		if (key !== SETTINGS_KEY && !(key in items)) localStorage.removeItem(key);
 	}
 	for (const [key, value] of Object.entries(items)) {
+		if (key === SETTINGS_KEY) continue;
 		if (localStorage.getItem(key) !== value) localStorage.setItem(key, value);
 	}
 }
@@ -68,7 +80,7 @@ async function hydrate(): Promise<void> {
 		};
 		apply(await Promise.race([load(), timeout]));
 	} catch (e) {
-		console.warn('Saved settings could not be read; using this build’s own copy:', e);
+		console.warn('Saved keys could not be read; using this build’s own copy:', e);
 	} finally {
 		clearTimeout(timer);
 	}
