@@ -57,7 +57,7 @@ On a human-like figure the main bones get **Mixamo** names, or **Godot** names i
 
 ## See how it bends
 
-Ask: "check how orc-rigged.glb bends". With `bend: true`, `check_3d` draws a human-like model in eight poses, such as arms raised, sitting and twisted, and marks skin that stretches too far in red. The report names the bones on each side of it. Any other skeleton has its biggest joints turned one at a time. It also says when left and right are swapped, or when some of the model follows no bone.
+Ask: "check how orc-rigged.glb bends". With `bend: true`, `check_3d` draws a human-like model in eight poses, such as arms raised (or lowered, for a T-pose), sitting and twisted, and marks skin that stretches too far in red. The report names the bones on each side of it, and lists all the model's bones. Any other skeleton has its biggest joints turned one at a time. It also says when left and right are swapped, or when some of the model follows no bone.
 
 Skin that pulls at the armpits usually means the arms hung in the picture. Use one with the arms level with the shoulders. For anything else, try another seed.
 

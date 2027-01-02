@@ -14,7 +14,8 @@ the angles for a pose, look at the sheet, and correct them: that is quicker than
 working them out. If you do need a number, such as where a hand is, have the
 module `throw new Error(...)` with it, and `check_3d` shows the text.
 
-The bones, so there's no need to read the file for them:
+`check_3d` with `bend: true` lists the model's bones, on the line that starts with
+`Bones:`. Use those names. What they are called:
 
 - **Godot names**: `Hips`, `Spine`, `Chest`, `UpperChest`, `Neck`, `Head`, and
   with `Left` or `Right` in front: `Shoulder`, `UpperArm`, `LowerArm`, `Hand`,
