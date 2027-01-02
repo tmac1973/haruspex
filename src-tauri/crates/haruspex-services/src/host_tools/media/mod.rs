@@ -10,6 +10,9 @@
 //! - `generate_music`, on a llama-toolchest server;
 //! - `generate_sound`, sound effects on a llama-toolchest server, which
 //!   only Rust runs, with a window or without;
+//! - `generate_3d_model` and `rig_3d_model`, 3D models from pictures and
+//!   their skeletons on a llama-toolchest server, for the Code tab. Only
+//!   Rust runs them too;
 //! - `generate_image`, on llama-toolchest, Lemonade, the bundled engine,
 //!   OpenRouter and ComfyUI, `edit_image` on those that edit, and
 //!   `upscale_image` on an upscaler or an image model that upscales;
@@ -43,6 +46,7 @@ pub mod job_images;
 pub mod job_media;
 pub mod job_video;
 pub mod make_asset;
+pub mod model_3d;
 pub mod music;
 pub mod music_ace;
 pub mod music_models;
@@ -51,6 +55,7 @@ pub mod sound;
 pub mod speech;
 pub mod test_runs;
 pub mod toolchest_job;
+pub mod toolchest_pick;
 pub mod video;
 pub mod video_args;
 pub mod video_comfy;
@@ -73,6 +78,9 @@ use haruspex_core::settings::{get_section_value, put_section_value, section_for_
 use haruspex_core::time_util::now_ms;
 use haruspex_core::tools::native::make_asset::{definition as make_asset_tool, MAKE_ASSET_TOOL};
 use haruspex_core::tools::native::media_gen::generation_tool;
+use haruspex_core::tools::native::model_3d_gen::{
+    generate_definition, rig_definition, GENERATE_3D_MODEL, RIG_3D_MODEL,
+};
 use haruspex_core::tools::{
     ToolDefinition, ToolExecContext, ToolMeta, ToolModeProfile, ToolOutput,
 };
@@ -216,6 +224,9 @@ pub struct MediaSetup {
     pub music_backends: Vec<String>,
     /// Sound models are on in Settings → Sound effects (`soundModels`).
     pub sound: bool,
+    /// Whether a 3D model maker is on, and whether a rigging model is.
+    pub model_3d: bool,
+    pub rig: bool,
     /// The backends of the image models that are on in Settings → Image
     /// generation (`imageModels`).
     pub image_backends: Vec<String>,
@@ -247,6 +258,12 @@ impl MediaSetup {
         if self.sound {
             tools.push("generate_sound");
         }
+        if self.model_3d {
+            tools.push(GENERATE_3D_MODEL);
+        }
+        if self.rig {
+            tools.push(RIG_3D_MODEL);
+        }
         if self.image_backends.iter().any(|b| image::runs_here(b)) {
             tools.extend(["generate_image", MAKE_ASSET_TOOL]);
             if self.edit_pictures > 0 {
@@ -272,7 +289,10 @@ impl HeadlessMedia {
     }
 
     fn setup(&self) -> MediaSetup {
+        let (model_3d, rig) = model_3d::on(&self.db);
         MediaSetup {
+            model_3d,
+            rig,
             music_backends: music_models::backends_on(&self.db),
             sound: !sound::entries_on(&self.db).is_empty(),
             image_backends: image::backends_on(&self.db),
@@ -298,6 +318,8 @@ impl HeadlessMedia {
             .into_iter()
             .filter_map(|name| match name {
                 MAKE_ASSET_TOOL => Some(make_asset_tool()),
+                GENERATE_3D_MODEL => Some(generate_definition()),
+                RIG_3D_MODEL => Some(rig_definition()),
                 _ => generation_tool(name),
             })
             .map(|(mut definition, meta)| {
@@ -336,6 +358,8 @@ impl HeadlessMedia {
             "generate_speech" => speech::run(media, args, ctx).await,
             "generate_music" => music::run(media, args, ctx).await,
             "generate_sound" => sound::run(media, args, ctx).await,
+            GENERATE_3D_MODEL => model_3d::generate(media, args, ctx).await,
+            RIG_3D_MODEL => model_3d::rig(media, args, ctx).await,
             "generate_image" => image::run(media, args, ctx).await,
             "edit_image" => image_edit::run(media, args, ctx).await,
             MAKE_ASSET_TOOL => make_asset::run(media, args, ctx).await,
@@ -809,6 +833,23 @@ mod tests {
         };
         assert_eq!(setup.tools(), ["generate_speech", "generate_sound"]);
         assert!(generation_tool("generate_sound").is_some());
+    }
+
+    #[test]
+    fn each_3d_tool_runs_here_while_a_model_of_its_kind_is_on() {
+        let with = |model_3d: bool, rig: bool| MediaSetup {
+            model_3d,
+            rig,
+            ..MediaSetup::default()
+        };
+        assert_eq!(
+            with(true, false).tools(),
+            ["generate_speech", "generate_3d_model"]
+        );
+        assert_eq!(
+            with(true, true).tools(),
+            ["generate_speech", "generate_3d_model", "rig_3d_model"]
+        );
     }
 
     #[test]

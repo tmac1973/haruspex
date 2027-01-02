@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Tooltip from '#lib/components/Tooltip.svelte';
+	import { kindNoun } from '#lib/toolchest/kind.ts';
 	import type { GenerationKind, ToolchestInstance } from '#lib/toolchest/models.ts';
 
 	// The instances a llama-toolchest server has enabled, running or not, as
@@ -13,7 +14,7 @@
 	}
 	let { kind, instances, baseUrl }: Props = $props();
 
-	const what = $derived(kind);
+	const what = $derived(kindNoun(kind));
 </script>
 
 <section class="settings-section">

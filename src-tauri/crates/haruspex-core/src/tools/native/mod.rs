@@ -15,6 +15,7 @@ pub mod job_scope;
 pub mod make_asset;
 pub mod media_gen;
 pub mod memory;
+pub mod model_3d_gen;
 pub mod notebooks;
 pub mod python;
 pub mod python_proxy;

@@ -111,6 +111,8 @@ const KEY_TO_SECTION: Record<string, FrontendSettingsSection> = {
 	musicModels: 'media',
 	musicDefaultDurationSec: 'media',
 	soundModels: 'media',
+	model3dModels: 'media',
+	rigModels: 'media',
 	generationServers: 'media',
 	imageModels: 'media',
 	videoModels: 'media',

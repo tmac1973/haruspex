@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::db::{InstanceDb, UserDb};
 use crate::settings::{get_section_value, section_for_app_key};
+use crate::tools::native::model_3d_gen::{GENERATE_3D_MODEL, RIG_3D_MODEL};
 
 /// One switch: the setting, what it is when never saved, and the tool
 /// families it turns off when false.
@@ -74,7 +75,7 @@ pub fn enabled_entries(db: &InstanceDb, key: &str) -> Vec<Value> {
 
 /// The generation tools whose backend is not set up in Settings: pictures
 /// need an image model, songs a music server, sound effects a sound model,
-/// video a video model. The same
+/// 3D models and rigging a model of each kind, video a video model. The same
 /// rules as `imageGeneration`, `musicGeneration` and `videoGeneration` in
 /// `src/lib/agent/tools/registry/schema.ts`.
 pub fn tools_without_a_backend(db: &InstanceDb) -> Vec<&'static str> {
@@ -92,6 +93,12 @@ pub fn tools_without_a_backend(db: &InstanceDb) -> Vec<&'static str> {
     }
     if enabled_entries(db, "soundModels").is_empty() {
         off.push("generate_sound");
+    }
+    if enabled_entries(db, "model3dModels").is_empty() {
+        off.push(GENERATE_3D_MODEL);
+    }
+    if enabled_entries(db, "rigModels").is_empty() {
+        off.push(RIG_3D_MODEL);
     }
     if enabled_entries(db, "videoModels").is_empty() {
         off.extend(["generate_video", "upscale_video"]);
@@ -377,6 +384,8 @@ mod tests {
                 "generate_music",
                 "edit_music",
                 "generate_sound",
+                "generate_3d_model",
+                "rig_3d_model",
                 "generate_video",
                 "upscale_video"
             ]
@@ -388,6 +397,7 @@ mod tests {
         );
         save(&db, "musicModels", json!([{ "name": "acestep" }]));
         save(&db, "soundModels", json!([{ "name": "moss" }]));
+        save(&db, "model3dModels", json!([{ "name": "trellis" }]));
         // A model that is listed and switched off is no backend.
         save(
             &db,
@@ -396,7 +406,7 @@ mod tests {
         );
         assert_eq!(
             tools_without_a_backend(&db),
-            ["generate_video", "upscale_video"]
+            ["rig_3d_model", "generate_video", "upscale_video"]
         );
     }
 

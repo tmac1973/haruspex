@@ -26,6 +26,8 @@ function settingsUses(s: AppSettings): [string | null | undefined, string][] {
 	for (const e of entries(s.videoUpscalers)) uses.push([e.keyId, `Video upscaler: ${e.name}`]);
 	for (const e of entries(s.musicModels)) uses.push([e.keyId, `Music generation: ${e.name}`]);
 	for (const e of entries(s.soundModels)) uses.push([e.keyId, `Sound effects: ${e.name}`]);
+	for (const e of entries(s.model3dModels)) uses.push([e.keyId, `3D generation: ${e.name}`]);
+	for (const e of entries(s.rigModels)) uses.push([e.keyId, `Rigging: ${e.name}`]);
 	uses.push([s.speechServerApiKeyId, 'Speech engine']);
 	const search = s.codeHelperConfig?.search as { rerank?: { keyId?: unknown } } | undefined;
 	const rerankKey = search?.rerank?.keyId;

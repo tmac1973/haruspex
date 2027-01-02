@@ -298,6 +298,11 @@ function stringList(value: unknown): string[] {
 	return Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : [];
 }
 
+/** A saved list as it is, or an empty one when nothing was saved. */
+function savedList(value: unknown) {
+	return Array.isArray(value) ? value : [];
+}
+
 function loadMediaAndCollections(
 	rest: Record<string, unknown>,
 	parsed: Record<string, unknown>,
@@ -318,9 +323,11 @@ function loadMediaAndCollections(
 		musicModels: Array.isArray(rest.musicModels)
 			? rest.musicModels
 			: musicModelsFromFields(legacy.music),
-		soundModels: Array.isArray(rest.soundModels) ? rest.soundModels : [],
-		imageUpscalers: Array.isArray(rest.imageUpscalers) ? rest.imageUpscalers : [],
-		videoUpscalers: Array.isArray(rest.videoUpscalers) ? rest.videoUpscalers : [],
+		soundModels: savedList(rest.soundModels),
+		model3dModels: savedList(rest.model3dModels),
+		rigModels: savedList(rest.rigModels),
+		imageUpscalers: savedList(rest.imageUpscalers),
+		videoUpscalers: savedList(rest.videoUpscalers),
 		upscalersSeeded: {
 			image: upscalersSeeded?.image === true,
 			video: upscalersSeeded?.video === true

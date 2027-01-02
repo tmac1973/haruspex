@@ -30,6 +30,7 @@ use crate::tools::deploy::DeployCaller;
 use crate::tools::mcp::access::{code_session_servers, turn_mcp_tools, McpTurnScope};
 use crate::tools::native::draw_texture::{DRAW_TEXTURE_PROMPT, DRAW_TEXTURE_TOOL};
 use crate::tools::native::make_asset::{MAKE_ASSET_PROMPT, MAKE_ASSET_TOOL};
+use crate::tools::native::model_3d_gen::{GENERATE_3D_MODEL, RIG_3D_MODEL};
 use crate::tools::native::skill_copy::COPY_SKILL_FILES_TOOL;
 use crate::tools::native::todo::{TODO_WRITE, TODO_WRITE_PROMPT};
 use crate::tools::turn_skills::{TurnSkills, TurnSkillsFor};
@@ -741,6 +742,8 @@ impl CodeTurnService {
                 "fs_delete",
                 DRAW_TEXTURE_TOOL,
                 MAKE_ASSET_TOOL,
+                GENERATE_3D_MODEL,
+                RIG_3D_MODEL,
                 COPY_SKILL_FILES_TOOL,
                 "create_skill",
                 "update_skill",

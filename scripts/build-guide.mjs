@@ -102,6 +102,7 @@ export const GROUPS = [
 			'3d-models',
 			'3d-helper',
 			'3d-delegate',
+			'3d-generation',
 			'viewers'
 		]
 	},

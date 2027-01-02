@@ -11,6 +11,7 @@ import type { VideoModelEntry } from '#lib/videogen/types.ts';
 import type { UpscalerEntry } from '#lib/upscale/types.ts';
 import type { MusicModelEntry } from '#lib/music/types.ts';
 import type { SoundModelEntry } from '#lib/sound/types.ts';
+import type { Model3dEntry } from '#lib/model3d/types.ts';
 import type { VideoPreset } from '#lib/video/types.ts';
 import type { Format } from '#lib/ipc/gen/Format.ts';
 import type { DavAccount } from '#lib/ipc/gen/DavAccount.ts';
@@ -958,6 +959,13 @@ export interface AppSettings {
 	 * the same list and runs the tool.
 	 */
 	soundModels: SoundModelEntry[];
+	/**
+	 * The models `generate_3d_model` uses, in the order it tries them, and the
+	 * ones `rig_3d_model` does (see `#lib/model3d/entries.ts`), edited in
+	 * Settings → 3D generation. Rust reads the same lists and runs the tools.
+	 */
+	model3dModels: Model3dEntry[];
+	rigModels: Model3dEntry[];
 	/**
 	 * Which server makes video clips, if any: only a llama-toolchest's video
 	 * instances. `'none'` is the shipped default, and `generate_video` is
