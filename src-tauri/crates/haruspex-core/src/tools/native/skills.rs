@@ -168,8 +168,8 @@ fn metadata_properties(update: bool) -> (Value, Value) {
             "items": { "type": "string", "enum": NEEDS.map(|(word, _)| word) },
             "description": format!(
                 "What must be on for the skill to run: an image backend, a music backend, the \
-                 video tools (video) or a video model (video-gen). The skill is hidden while one \
-                 is off. Give it when the skill uses those tools.{}",
+                 video tools (video), a video model (video-gen) or a 3D model maker (3d-gen). The \
+                 skill is hidden while one is off. Give it when the skill uses those tools.{}",
                 keep("[]")
             ),
         }),
@@ -185,11 +185,12 @@ fn metadata_properties(update: bool) -> (Value, Value) {
     )
 }
 
-const NEEDS: [(&str, SkillNeed); 4] = [
+const NEEDS: [(&str, SkillNeed); 5] = [
     ("image", SkillNeed::Image),
     ("music", SkillNeed::Music),
     ("video", SkillNeed::Video),
     ("video-gen", SkillNeed::VideoGen),
+    ("3d-gen", SkillNeed::Model3dGen),
 ];
 
 /// The `needs` a call gives: a list, or one alone. None when it gives none.

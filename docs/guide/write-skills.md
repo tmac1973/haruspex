@@ -15,7 +15,7 @@ This works in Chat, the Code tab and the Shell, in both of the Shell's modes. It
 
 The model can only change skills in your own folder or a trusted repo. It changes a repo's skills only in the Code tab and the Shell with Full access; elsewhere it saves to your own folder. To change a shipped skill or one from another folder, it saves your own copy under the same name, which takes its place. Skills it wrote are labelled **Written by the model** in Settings → Skills.
 
-When a skill uses the picture, music, video or video generation tools, the model can record that it needs them, so the skill is hidden while they are off. Check for `haruspex-needs` in the review editor, and add it yourself if it's missing.
+When a skill uses the picture, music, video, video generation or 3D generation tools, the model can record that it needs them, so the skill is hidden while they are off. Check for `haruspex-needs` in the review editor, and add it yourself if it's missing.
 
 ## Keep other files with a skill
 
@@ -43,7 +43,7 @@ These go under `metadata:` in the frontmatter. Other tools ignore them.
 
 | Key | What it does |
 |---|---|
-| `haruspex-needs` | `image`, `music`, `video` (the video tools) or `video-gen` (a video model), separated by spaces. While one is off, the skill is greyed out and not offered. |
+| `haruspex-needs` | `image`, `music`, `video` (the video tools), `video-gen` (a video model) or `3d-gen` (a 3D model maker), separated by spaces. While one is off, the skill is greyed out and not offered. |
 | `haruspex-builds-on` | Another skill's name. Its instructions load ahead of this one's. |
 | `haruspex-tools` | Tool names, separated by spaces. The first call to one of them loads this skill, and the model makes the call again with the steps in front of it. Only when the model may load skills (Settings → Skills → When the model uses skills). |
 | `haruspex-mode` | `code` for a skill that works on a project. The model is offered it only in the Code tab and the Shell with Full access. |

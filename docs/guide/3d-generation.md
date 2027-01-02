@@ -33,10 +33,16 @@ You can ask for:
 
 It takes from half a minute to half an hour, depending on the graphics card, the resolution and the object. The step shows your place in the queue, then what is being done. Stopping the turn cancels it.
 
+## Go from words to a moving character: image-to-3d
+
+With no picture yet, describe what you want: "make an ogre blacksmith with a big hammer for this game, with a wave". The `image-to-3d` skill takes the agent through the whole way: it draws the picture (with an image model, see `images`), makes the model, sets its size, rigs it, tests how it bends and, if you ask, adds clips. It makes the hammer as a model of its own.
+
+It loads when a request matches or the agent first uses one of the 3D tools, as Settings → Skills → When the model uses skills allows. Type `/image-to-3d` to run it yourself. It is offered in the Code tab once a model is on under **3D models**.
+
 ## Choose a good picture
 
 - One object, all of it in view, on a plain background.
-- For a character: standing straight, arms held away from the body, legs apart.
+- For a character: standing straight in a T-pose, arms level with the shoulders, legs apart. Hanging arms get joined to the chest.
 - No weapons or other held items on a character. They don't rig well. Make each one as a model of its own.
 
 ## Check the model
@@ -53,7 +59,7 @@ On a human-like figure the main bones get **Mixamo** names, or **Godot** names i
 
 Ask: "check how orc-rigged.glb bends". With `bend: true`, `check_3d` draws a human-like model in eight poses, such as arms raised, sitting and twisted, and marks skin that stretches too far in red. The report names the bones on each side of it. Any other skeleton has its biggest joints turned one at a time. It also says when left and right are swapped, or when some of the model follows no bone.
 
-Some pulling at the armpits is common. If it is bad, try another seed, or a picture with the arms further from the body.
+Skin that pulls at the armpits usually means the arms hung in the picture. Use one with the arms level with the shoulders. For anything else, try another seed.
 
 ## Animate it
 

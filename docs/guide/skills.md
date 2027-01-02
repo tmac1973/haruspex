@@ -22,7 +22,7 @@ When two skills share a name, a trusted repo's wins, then your Haruspex folder, 
 
 Settings → Skills lists every skill with where it came from. Switch each on or off, **View** its instructions, open its **Folder**, or **Delete** one from your own folder. A broken skill is greyed out with the reason. **Refresh** rereads the folders.
 
-A skill can need something set up (`haruspex-needs: image`, `music`, `video` or `video-gen` under `metadata:`). While it is off, the skill is greyed out and not offered. An image skill is told what the backend can do when it loads. With `haruspex-tools: edit_image`, a call to that tool first loads the skill.
+A skill can need something set up (`haruspex-needs` under `metadata:`; see `write-skills`). While it is off, the skill is greyed out and not offered. An image skill is told what the backend can do when it loads. With `haruspex-tools: edit_image`, a call to that tool first loads the skill.
 
 ## Run a skill
 
@@ -48,7 +48,7 @@ Ask, for example, "save what we just did as a skill called deploy-check", or ask
 
 ## Skills that ship with Haruspex
 
-`init`, `code-audit`, `guided-planning`, `watch-github-issues`, `graphics-techniques` (see `graphics-skill`), the planning skills and the media skills (see `media-skills`) are copied into your skills folder on first run, labelled **Shipped with Haruspex**. Edit, delete or replace them with your own. An update replaces only unedited ones. **Restore** puts an edited one back, **Restore deleted shipped skills** the deleted ones.
+`init`, `code-audit`, `guided-planning`, `watch-github-issues`, `graphics-techniques` (see `graphics-skill`), `image-to-3d` (see `3d-generation`), the planning skills and the media skills (see `media-skills`) are copied into your skills folder on first run, labelled **Shipped with Haruspex**. Edit, delete or replace them. An update replaces only unedited ones. **Restore** puts an edited one back, **Restore deleted shipped skills** the deleted ones.
 
 ## Repo instructions (AGENTS.md)
 
