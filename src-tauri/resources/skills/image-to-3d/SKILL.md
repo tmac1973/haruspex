@@ -105,9 +105,9 @@ Call `check_3d` on the rigged file with `bend: true` and look at the poses.
 
 ## 6. Clips, if asked
 
-Read `clips.md` in this skill with `read_skill_file` first. It has the bone
-names, a tested module to copy and the direction each turn goes. Don't write a
-script to read the bones from the file.
+Read `clips.md` in this skill with `read_skill_file` first. It has a tested
+module to copy and the direction each turn goes. The bend test's report lists the
+bones by name, so don't write a script to read them from the file.
 
 ## Held items
 
