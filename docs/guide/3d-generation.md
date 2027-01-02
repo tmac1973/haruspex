@@ -53,7 +53,7 @@ The model comes back about 1 m in its largest direction, with its middle at the 
 
 Ask: "rig assets/models/orc.glb for Godot". The agent writes a new file with bones and skin weights, and leaves the old one. It takes under a minute.
 
-On a human-like figure the main bones get **Mixamo** names, or **Godot** names if you ask; finger bones are numbered. Any other figure's bones are `bone_0`, `bone_1` and so on. If the skeleton is wrong, ask for another seed.
+On a human-like figure the main bones get **Mixamo** names, or **Godot** names if you ask; finger bones are numbered. Any other figure's bones are `bone_0`, `bone_1` and so on. If the skeleton is wrong, ask for another seed. For Godot, the `image-to-3d` skill also knows the import settings that let several characters share a clip.
 
 ## See how it bends
 
