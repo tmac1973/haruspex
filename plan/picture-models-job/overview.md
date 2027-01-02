@@ -128,7 +128,7 @@ runs one job at a time, so entries go one after another, as now.
   which no attack or wave can start from.
 
 Files in `assets/generated/model/<id>/` for a picture entry: `picture.png`,
-`<id>.model.glb` (clean, unrigged), `<id>.rigged.glb`, `<id>.anim.js`,
+`<id>.rigged.glb` (no clips), `<id>.anim.js`,
 `<id>.glb` (the one the game loads), `sheet.png`, `bend.png`, `clip-*.png` and
 `attempts/`.
 
@@ -221,12 +221,26 @@ no character got a passing Walk.
 - An entry with clips gets no clips yet, and the report says so
   (`animate::leave_unanimated`, until phase 7).
 
-### Phase 6 — Rig and bend
+### Phase 6 — Rig and bend (done)
 
-- Rig entries with clips, check that the skeleton is human-like, run the bend
-  test, hold it to the limit, retry with another seed once.
-- A rig that never passes: keep the best, mark needs work, still animate it, as
-  the job does for a code model that needs work.
+- Every picture entry with clips gets a skeleton, in the same pass as its model
+  and after the look at it. Also one that needs work, so the best attempt always
+  has a skeleton to animate.
+- The skeleton must be human-like, and no pose of the bend test may stretch more
+  than 25 edges. One that fails gets one more seed, and the better of the two
+  counts. Then the next pass makes a new model, as for any other problem.
+- When only the rigging server fails, the next pass goes on from the finished
+  model.
+- Godot bone names when the working folder has a `project.godot`, else Mixamo.
+- The rigging model is checked with the others, once the spec shows it is needed.
+- The picture's prompt dresses the whole body. The first baker had an apron and
+  nothing behind it.
+- The window drew models white: its policy refused the `blob:` addresses Three.js
+  reads textures from. It allows them now, which also gives the `.glb` viewer and
+  `check_3d` their textures.
+- Files: `<id>.rigged.glb` for phase 7 and `<id>.glb` for the game, the same until
+  the clips go in, and `bend.png`. There is no third copy without a skeleton.
+  `made.json` has the rig's seed, bones and stretched edges.
 
 ### Phase 7 — Clips on bones
 

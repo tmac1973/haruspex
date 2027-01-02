@@ -112,4 +112,17 @@ mod tests {
         let args = conf["app"]["windows"][0]["additionalBrowserArgs"].as_str();
         assert!(args.is_some_and(|a| !a.is_empty()));
     }
+
+    #[test]
+    fn a_window_may_read_the_textures_of_a_model() {
+        // Three.js fetches the images inside a .glb from blob: URLs. Without
+        // this they are refused, and every model is drawn white.
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = conf["app"]["security"]["csp"].as_str().unwrap();
+        let connect = csp
+            .split(';')
+            .find(|rule| rule.trim().starts_with("connect-src "));
+        assert!(connect.is_some_and(|rule| rule.split_whitespace().any(|s| s == "blob:")));
+    }
 }
