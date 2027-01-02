@@ -1,5 +1,66 @@
 # Changelog
 
+## [0.4.0](https://github.com/tmac1973/haruspex/compare/v0.3.6...v0.4.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **server:** keep sign-in cookies safe beside apps on the same host ([#2217](https://github.com/tmac1973/haruspex/issues/2217))
+
+### Features
+
+* **code:** browse and download a session's files in a browser ([#2214](https://github.com/tmac1973/haruspex/issues/2214)) ([6e96238](https://github.com/tmac1973/haruspex/commit/6e96238781412b226095a7b739d9a8a683a829c9))
+* **code:** make 3D models from pictures and rig them on llama-toolchest ([#2247](https://github.com/tmac1973/haruspex/issues/2247)) ([c745662](https://github.com/tmac1973/haruspex/commit/c745662df5937d41b2e243bca588ea6f6947f59a))
+* **code:** show the agent's to-do list in Code sessions ([#2219](https://github.com/tmac1973/haruspex/issues/2219)) ([29f8b6a](https://github.com/tmac1973/haruspex/commit/29f8b6a13f7a431a84a3d49e969f63c981fc7328))
+* **jobs:** let a models spec say how each model is made ([#2264](https://github.com/tmac1973/haruspex/issues/2264)) ([bf34514](https://github.com/tmac1973/haruspex/commit/bf345145e7d56bf6b9cbb8bcd526e16433ff08a6))
+* **jobs:** let jobs reach the 3d servers ([#2262](https://github.com/tmac1973/haruspex/issues/2262)) ([746ea98](https://github.com/tmac1973/haruspex/commit/746ea988142db0083695d796bbadaf7638de654a))
+* **jobs:** let the 3d models judge take a finished glb ([#2263](https://github.com/tmac1973/haruspex/issues/2263)) ([8984124](https://github.com/tmac1973/haruspex/commit/8984124d61d54458f977ba6e968d9877e26911cc))
+* **jobs:** make models from pictures in the 3d models job ([#2265](https://github.com/tmac1973/haruspex/issues/2265)) ([2df57ab](https://github.com/tmac1973/haruspex/commit/2df57abd4aa5a281a397a05523208eace46646cc))
+* **server:** let agents in the container use node and npm ([#2213](https://github.com/tmac1973/haruspex/issues/2213)) ([57ea72e](https://github.com/tmac1973/haruspex/commit/57ea72e63223e424be69f7922b09a5efdc33a0d9))
+* **server:** run check_3d in the container on Playwright's Chromium ([#2240](https://github.com/tmac1973/haruspex/issues/2240)) ([73dad69](https://github.com/tmac1973/haruspex/commit/73dad69a56f150dd4f169c8e8d2984b657adf02e))
+* **skills:** ship image-to-3d, from a picture to a rigged model ([#2251](https://github.com/tmac1973/haruspex/issues/2251)) ([81d99bc](https://github.com/tmac1973/haruspex/commit/81d99bc03c9637ac400d719cbfd4e448776c30a1))
+* **skills:** ship tested water, fog and cloth code for 3D scenes ([#2222](https://github.com/tmac1973/haruspex/issues/2222)) ([8fb6df5](https://github.com/tmac1973/haruspex/commit/8fb6df570e17a478f0adb26690064f2b12834bba))
+
+
+### Bug Fixes
+
+* **agent:** don't stop a turn for failed web reads, and ship Chromium in the server image ([#2241](https://github.com/tmac1973/haruspex/issues/2241)) ([a6aad89](https://github.com/tmac1973/haruspex/commit/a6aad896f357906ad3a431a4bd04ef4b63a345f4))
+* **code:** ask a Code turn to go on when its model only reasons ([#2221](https://github.com/tmac1973/haruspex/issues/2221)) ([d37589e](https://github.com/tmac1973/haruspex/commit/d37589e5081b8dc80b4e886ed13080b04a36f32b))
+* **code:** let app_exec follow auto-approve until the app is published ([#2253](https://github.com/tmac1973/haruspex/issues/2253)) ([1072fe3](https://github.com/tmac1973/haruspex/commit/1072fe33b3926c52d99aaaf64e8b258dcef4cc93))
+* **home:** open email links in the browser on Linux ([#2234](https://github.com/tmac1973/haruspex/issues/2234)) ([c64958f](https://github.com/tmac1973/haruspex/commit/c64958f055d609b12bcd77fe3c20e4769c894202))
+* **jobs:** let a coding job run a dev server in the background ([#2215](https://github.com/tmac1973/haruspex/issues/2215)) ([4538ce1](https://github.com/tmac1973/haruspex/commit/4538ce15e9e43152f2662710f3af4150798e7339))
+* **mcp:** let the test browser trust the accepted App Toolchest certificate ([#2257](https://github.com/tmac1973/haruspex/issues/2257)) ([7d82447](https://github.com/tmac1973/haruspex/commit/7d8244713544c3d7eff2b49a2086ba353ce2b5db))
+* **preview:** run 3D pages at full speed on Linux ([#2216](https://github.com/tmac1973/haruspex/issues/2216)) ([2b80867](https://github.com/tmac1973/haruspex/commit/2b80867724d871029bd3c1b85da6e9c166b5e6f1))
+* **server:** answer the page's desktop-only actions, and end orphaned shells ([#2268](https://github.com/tmac1973/haruspex/issues/2268)) ([121ef74](https://github.com/tmac1973/haruspex/commit/121ef748a002c275291840557b693c6c3dba5dab))
+* **server:** keep sign-in cookies safe beside apps on the same host ([#2217](https://github.com/tmac1973/haruspex/issues/2217)) ([a4104cf](https://github.com/tmac1973/haruspex/commit/a4104cf94b7f5d6f25aad21e5fa56773270853c0))
+* **server:** let Playwright MCP run in the container image ([#2237](https://github.com/tmac1973/haruspex/issues/2237)) ([cf5c224](https://github.com/tmac1973/haruspex/commit/cf5c2241fe6a500718445c05f6b0d97504051262))
+* **server:** let the container open app previews on the same computer ([#2255](https://github.com/tmac1973/haruspex/issues/2255)) ([15aef88](https://github.com/tmac1973/haruspex/commit/15aef881780dfa1573bb08047df429da5cfcb232))
+* **server:** open an admin's folder picker in their own folder ([#2212](https://github.com/tmac1973/haruspex/issues/2212)) ([3a29374](https://github.com/tmac1973/haruspex/commit/3a293742596f4dee55791e8996cfc21c189a1d52))
+* **server:** open the folder picker in the work folder with no users ([#2235](https://github.com/tmac1973/haruspex/issues/2235)) ([ee6fcf3](https://github.com/tmac1973/haruspex/commit/ee6fcf3a1128ce89c5c534e99be93f02d645cb2b))
+* **settings:** keep old settings out when another window opens ([#2260](https://github.com/tmac1973/haruspex/issues/2260)) ([cc69c0d](https://github.com/tmac1973/haruspex/commit/cc69c0d027160a46e0af0f8c0c1ac20bd0c6727c))
+* **settings:** keep the main window and its pop-outs on the same settings ([#2245](https://github.com/tmac1973/haruspex/issues/2245)) ([4aee1e8](https://github.com/tmac1973/haruspex/commit/4aee1e8f19d36523b03414fe6c97dd8913b94897))
+* **shell:** give the assistant its web search back ([#2271](https://github.com/tmac1973/haruspex/issues/2271)) ([d52a724](https://github.com/tmac1973/haruspex/commit/d52a7248a43b12d7a5587c929756a53353eb7603))
+* **skills:** hold a turn to the repo its user agreed to ([#2242](https://github.com/tmac1973/haruspex/issues/2242)) ([c38c3d3](https://github.com/tmac1973/haruspex/commit/c38c3d31735cbc0b2b222d8035854d3d834bf70f))
+* **skills:** hold lean Chat to its tools, and let the Shell save skills ([#2229](https://github.com/tmac1973/haruspex/issues/2229)) ([758b77f](https://github.com/tmac1973/haruspex/commit/758b77f00e4fae8d9fd089676e29bafb2e0cd28e))
+* **skills:** make "When the model uses skills" work again ([#2224](https://github.com/tmac1973/haruspex/issues/2224)) ([19ef041](https://github.com/tmac1973/haruspex/commit/19ef041ebd880bd85df9bcd81906b67519316477))
+* **skills:** make core follow the skill rules the guide describes ([#2226](https://github.com/tmac1973/haruspex/issues/2226)) ([d0893e3](https://github.com/tmac1973/haruspex/commit/d0893e3b096cfaa5153c83026a3dba4a565c8b52)), refs [#2223](https://github.com/tmac1973/haruspex/issues/2223)
+* **tools:** require old_str and new_str in fs_edit_text's schema ([#2269](https://github.com/tmac1973/haruspex/issues/2269)) ([1ba238b](https://github.com/tmac1973/haruspex/commit/1ba238bce568f5769feeea5d5556ca516486d2fa)), refs [#2266](https://github.com/tmac1973/haruspex/issues/2266)
+* **video:** start a render again when melt hangs before its first frame ([#2230](https://github.com/tmac1973/haruspex/issues/2230)) ([830b7b5](https://github.com/tmac1973/haruspex/commit/830b7b5c22b011b7851cbcf8fe4239f3adb53a27)), refs [#2228](https://github.com/tmac1973/haruspex/issues/2228)
+* **web:** ask about a repo's instructions on a server, and mend its pages ([#2236](https://github.com/tmac1973/haruspex/issues/2236)) ([543839c](https://github.com/tmac1973/haruspex/commit/543839c7a1227b0d7c8c73679b76cc43d82eca4c))
+* **web:** follow settings changed in the window or on another page ([#2243](https://github.com/tmac1973/haruspex/issues/2243)) ([b43c7e3](https://github.com/tmac1973/haruspex/commit/b43c7e3ed6c8aad9390de0311809ede6ef9e1bd9))
+* **web:** name the browser that browser-assisted search uses ([#2244](https://github.com/tmac1973/haruspex/issues/2244)) ([33f6269](https://github.com/tmac1973/haruspex/commit/33f62697b298ce1938080ca7d5c756cf0489913e))
+* **web:** review skills in a browser page, and end its shells with it ([#2233](https://github.com/tmac1973/haruspex/issues/2233)) ([a996ea2](https://github.com/tmac1973/haruspex/commit/a996ea22ab8298a5f09a1f965afbc26a4b83927b)), refs [#2232](https://github.com/tmac1973/haruspex/issues/2232)
+* **web:** run skills and read AGENTS.md on a page of the desktop ([#2238](https://github.com/tmac1973/haruspex/issues/2238)) ([fcf2e97](https://github.com/tmac1973/haruspex/commit/fcf2e97aee3448550741a57a4858f831aca76424))
+* **web:** show notebooks a chat makes, and keep unsent chat text ([#2231](https://github.com/tmac1973/haruspex/issues/2231)) ([386b7da](https://github.com/tmac1973/haruspex/commit/386b7da47c4803493fc214852c74f081567f7422))
+* **web:** show the questions of a turn sent over Remote control in the window ([#2246](https://github.com/tmac1973/haruspex/issues/2246)) ([9455110](https://github.com/tmac1973/haruspex/commit/9455110b0b237147346ae6303f40883ff42ce8f6))
+
+
+### Documentation
+
+* **guide:** describe the bend test and animating a rigged .glb ([#2250](https://github.com/tmac1973/haruspex/issues/2250)) ([88a4e85](https://github.com/tmac1973/haruspex/commit/88a4e85c60583afbd73f5f9899b81abd7e9aeea0))
+* **skills:** add Godot import tips to image-to-3d ([#2258](https://github.com/tmac1973/haruspex/issues/2258)) ([3d27d66](https://github.com/tmac1973/haruspex/commit/3d27d66d42403ea345104c9f5c2c0c202194683e))
+* **skills:** take bone names from check_3d's report ([#2256](https://github.com/tmac1973/haruspex/issues/2256)) ([1a1ffe1](https://github.com/tmac1973/haruspex/commit/1a1ffe1fd89d7ee04fbf37e8a812f59ff05510b9))
+
 ## [0.3.6](https://github.com/tmac1973/haruspex/compare/v0.3.5...v0.3.6) (2026-12-30)
 
 
