@@ -350,7 +350,7 @@ is refused, and a host entry can't stand for every app. Give the container
 another address, and keep the host entry above:
 
 ```yaml
-network_mode: 'pasta:-a,10.0.2.100,-n,24,-g,10.0.2.2,--map-guest-addr,none'
+network_mode: 'pasta:-4,-a,10.0.2.100,-n,24,-g,10.0.2.2,--map-guest-addr,none'
 ```
 
 Leave out `,--map-guest-addr,none` if your version of pasta doesn't know that
@@ -358,11 +358,8 @@ option (`pasta --help` lists them). Newer versions need it, or the host entry
 and `host.containers.internal` stop working.
 
 If App Toolchest is known by an IP address, a host entry doesn't apply. Under
-rootless Podman the container has that same address itself, so give it another:
-
-```yaml
-network_mode: 'pasta:-a,10.0.2.100,-n,24,-g,10.0.2.2'
-```
+rootless Podman the container has that same address itself, so give it another
+with the same `network_mode` line as above.
 
 Under some versions of rootless Podman `host-gateway` is an address the
 container can't use. Podman's own name for the host works there. Print its

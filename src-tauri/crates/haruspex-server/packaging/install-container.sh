@@ -249,6 +249,19 @@ gateway=host-gateway
 # With a name for each app, the apps' names come from a DNS wildcard that leads
 # to this computer's own address too, and a host entry can't be a wildcard.
 on_this_computer() { ip -4 -o addr show 2>/dev/null | grep -F " inet $1/" >/dev/null; }
+pasta=""
+[ -z "$toolchest_host" ] || [ "$engine" != podman ] || pasta="$(podman info --format '{{.Host.Pasta.Executable}}' 2>/dev/null || true)"
+use_own_network() {
+    # IPv4 only, as the server is: pasta would take this computer's IPv6
+    # connections to the port too, and https://localhost would fail.
+    own_network="pasta:-4,-a,10.0.2.100,-n,24,-g,10.0.2.2"
+    # Podman's stand-in for the host's address leads nowhere from an address
+    # like this. Without it, host-gateway and host.containers.internal are the
+    # host's real one. An older pasta has neither the stand-in nor the option.
+    if [ -n "$pasta" ] && "$pasta" --help 2>&1 | grep -e --map-guest-addr >/dev/null; then
+        own_network="$own_network,--map-guest-addr,none"
+    fi
+}
 toolchest_name="$toolchest_host" own_network="" app_name=""
 case "$toolchest_host" in
 *[!0-9.]*)
@@ -260,24 +273,14 @@ case "$toolchest_host" in
     "" | 127.*) app_name="" ;;
     *) on_this_computer "$address" || app_name="" ;;
     esac
-    if [ -n "$app_name" ] && [ "$engine" = podman ] && [ "$(id -u)" != 0 ]; then
-        pasta="$(podman info --format '{{.Host.Pasta.Executable}}' 2>/dev/null || true)"
-        if [ -n "$pasta" ]; then
-            own_network="pasta:-a,10.0.2.100,-n,24,-g,10.0.2.2"
-            # Podman's stand-in for the host's address leads nowhere from an
-            # address like this. Without it, host-gateway and
-            # host.containers.internal are the host's real one. An older pasta
-            # has neither the stand-in nor the option.
-            if "$pasta" --help 2>&1 | grep -e --map-guest-addr >/dev/null; then
-                own_network="$own_network,--map-guest-addr,none"
-            fi
-        fi
+    if [ -n "$app_name" ] && [ -n "$pasta" ] && [ "$(id -u)" != 0 ]; then
+        use_own_network
     fi
     ;;
 ?*)
     toolchest_name=""
     if [ "$engine" = podman ] && [ "$(id -u)" != 0 ] && on_this_computer "$toolchest_host"; then
-        own_network="pasta:-a,10.0.2.100,-n,24,-g,10.0.2.2"
+        use_own_network
     fi
     ;;
 esac

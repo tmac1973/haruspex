@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { networkInterfaces, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -86,23 +86,6 @@ test('an App Toolchest at an IP address gets no host entry', () => {
 	assert.doesNotMatch(compose, /extra_hosts|network_mode/);
 });
 
-const own = Object.values(networkInterfaces())
-	.flat()
-	.find((a) => a.family === 'IPv4' && !a.internal)?.address;
-
-test(
-	"under rootless Podman, this computer's own address needs another one for the container",
-	{ skip: !own || process.getuid() === 0 },
-	() => {
-		const at = (engine) =>
-			written('--engine', engine, '--gpu', 'none', '--app-toolchest', `https://${own}:8443`)
-				.compose;
-		assert.match(at('podman'), /network_mode: 'pasta:-a,10\.0\.2\.100,-n,24,-g,10\.0\.2\.2'/);
-		assert.doesNotMatch(at('podman'), /extra_hosts/);
-		assert.doesNotMatch(at('docker'), /extra_hosts|network_mode/);
-	}
-);
-
 /** A computer at 192.0.2.5 whose DNS has a wildcard for the apps of box.lan, leading to `app`. */
 const withApps = (app, { uid = 1000, pasta = '--map-guest-addr ADDR' } = {}) => ({
 	id: `echo ${uid}`,
@@ -123,17 +106,32 @@ test('apps with names of their own on this computer need another address for the
 	const compose = box(withApps('192.0.2.5'));
 	assert.match(
 		compose,
-		/network_mode: 'pasta:-a,10\.0\.2\.100,-n,24,-g,10\.0\.2\.2,--map-guest-addr,none'/
+		/network_mode: 'pasta:-4,-a,10\.0\.2\.100,-n,24,-g,10\.0\.2\.2,--map-guest-addr,none'/
 	);
 	// Its own name may be the container's too, so the host entry stays.
 	assert.match(compose, /extra_hosts:\n\s+- 'box\.lan:host-gateway'/);
 	assert.match(compose, /ports:\n\s+- '\$\{HARUSPEX_PORT:-8788\}:8788'/);
 });
 
+test("under rootless Podman, this computer's own address needs another one for the container", () => {
+	const at = (engine, options) =>
+		writtenWith(
+			withApps('', options),
+			...['--engine', engine, '--gpu', 'none', '--app-toolchest', 'https://192.0.2.5:8443']
+		).compose;
+	const network = 'pasta:-4,-a,10.0.2.100,-n,24,-g,10.0.2.2';
+	assert.ok(at('podman').includes(`network_mode: '${network},--map-guest-addr,none'`));
+	assert.ok(at('podman', { pasta: '--map-gw' }).includes(`network_mode: '${network}'`));
+	assert.ok(at('podman', { pasta: null }).includes(`network_mode: '${network}'`));
+	assert.doesNotMatch(at('podman'), /extra_hosts/);
+	for (const other of [at('docker'), at('podman', { uid: 0 })])
+		assert.doesNotMatch(other, /extra_hosts|network_mode/);
+});
+
 test('an older pasta gets no option it would refuse', () => {
 	assert.match(
 		box(withApps('192.0.2.5', { pasta: '--map-gw' })),
-		/network_mode: 'pasta:-a,10\.0\.2\.100,-n,24,-g,10\.0\.2\.2'/
+		/network_mode: 'pasta:-4,-a,10\.0\.2\.100,-n,24,-g,10\.0\.2\.2'/
 	);
 });
 
