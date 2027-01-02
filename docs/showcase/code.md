@@ -396,20 +396,20 @@ Read more: helpers, 3d-helper, viewers
 
 ## Turn a picture into a rigged character
 
-Ask for a 3D model of a picture, then for a skeleton. The agent checks the model's size between the two steps. Make weapons and other held items as models of their own.
+Ask for a 3D model of a picture, then for a skeleton. The agent checks the model's size between the two steps, and how it bends at the end. Make weapons and other held items as models of their own.
 
 Tab: Code
 Required settings: Settings → 3D generation → 3D models and Rigging models (a llama-toolchest with TRELLIS.2 and SkinTokens), and Settings → Code → Helpers → 3D
 
 Prompt:
 
-> Turn art/goblin.png into a 1.2 m tall model in assets/goblin.glb, then rig it for Godot.
+> Turn art/goblin.png into a 1.2 m tall model in assets/goblin.glb, then rig it for Godot and check how it bends.
 
 Example output:
 
-The agent calls `generate_3d_model`, sets the height and puts the feet on the floor with `check_3d`, and calls `rig_3d_model`. It answers with the two files, such as `assets/goblin.glb` with 14,694 triangles and `assets/goblin-rigged.glb` with 34 bones, and says the main bones have Godot names.
+The agent calls `generate_3d_model`, sets the height and puts the feet on the floor with `check_3d`, and calls `rig_3d_model`. It answers with the two files, such as `assets/goblin.glb` with 14,694 triangles and `assets/goblin-rigged.glb` with 34 bones, and says the main bones have Godot names. The bend test shows it with its arms raised, sitting and so on, and the agent says where the skin pulls, such as at the armpits.
 
-<!-- media: the picture, the render sheet, then the rigged .glb in the 3D viewer -->
+<!-- media: the picture, the render sheet, the bend sheet, then the rigged .glb in the 3D viewer -->
 
 Read more: 3d-generation, 3d-helper, viewers
 

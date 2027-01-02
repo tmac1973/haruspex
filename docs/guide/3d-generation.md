@@ -1,6 +1,6 @@
 ---
 title: 3D models from pictures
-description: Setting up TRELLIS.2 and SkinTokens on llama-toolchest in Settings → 3D generation, turning a picture into a textured .glb in the Code tab, giving it a skeleton, and what makes a good picture.
+description: Make a textured 3D model from a picture with TRELLIS.2, rig it with SkinTokens, test how it bends and animate it (Settings → 3D generation), and what makes a good picture.
 ---
 
 # 3D models from pictures
@@ -49,6 +49,16 @@ Ask: "rig assets/models/orc.glb for Godot". The agent writes a new file with bon
 
 On a human-like figure the main bones get **Mixamo** names, or **Godot** names if you ask; finger bones are numbered. Any other figure's bones are `bone_0`, `bone_1` and so on. If the skeleton is wrong, ask for another seed.
 
+## See how it bends
+
+Ask: "check how orc-rigged.glb bends". With `bend: true`, `check_3d` draws a human-like model in eight poses, such as arms raised, sitting and twisted, and marks skin that stretches too far in red. The report names the bones on each side of it. Any other skeleton has its biggest joints turned one at a time. It also says when left and right are swapped, or when some of the model follows no bone.
+
+Some pulling at the armpits is common. If it is bad, try another seed, or a picture with the arms further from the body.
+
+## Animate it
+
+Ask for a clip: "make the orc wave, in orc-waving.glb". The agent writes an animation module, a `.js` file, and `check_3d` adds its clips to a copy of the `.glb` and checks how they move. The mesh and textures stay as they are.
+
 ## Work in the background
 
 Ask for it "in the background" and the agent carries on. The job gets a card with its progress and **Cancel**, and the agent hears when the file is written. If Haruspex closes first, the task fails; ask again.
@@ -57,7 +67,7 @@ Ask for it "in the background" and the agent carries on. The job gets a card wit
 
 - It works only in the Code tab, and not in sessions that only read, or in subtasks.
 - It makes no model from text alone: it needs a picture.
-- It makes no animations. A rigged model stands still until something moves its bones.
+- `rig_3d_model` adds no animations: a rigged model stands still until a clip moves its bones.
 - It works only on llama-toolchest. The finished job is deleted from the server; the file in your project is the only copy.
 - It doesn't rig a model that already has a skeleton or animations, or one that is compressed (Draco, meshopt, KTX2).
 - The 3D models job doesn't use it (see `3d-models`).

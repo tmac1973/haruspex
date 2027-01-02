@@ -5,7 +5,7 @@ description: What check_3d does in detail — the modules it runs, its arguments
 
 # The 3D helper
 
-The 3D helper gives the Code tab's agent `check_3d`: it runs, saves, measures and renders the code the agent writes to build a model. Turn it on in Settings → Code → Helpers → 3D. A delegate model there adds `delegate_3d` (see `3d-delegate`). See `helpers` and `3d-models` (jobs). With the window closed it runs in an installed Chromium-family browser (see `tray`).
+The 3D helper gives the Code tab's agent `check_3d`: it runs, saves, measures and renders the code the agent writes to build a model. Turn it on in Settings → Code → Helpers → 3D. A delegate model there adds `delegate_3d` (see `3d-delegate`). See also `3d-models`. With the window closed it runs in an installed Chromium-family browser (see `tray`).
 
 ## What the agent writes
 
@@ -20,7 +20,8 @@ An **animation module** keeps clips in its own file: `animate(THREE, object, kit
 | Argument | What it does |
 | --- | --- |
 | `path` | `.js`/`.mjs` module, or `.glb`/`.gltf` to check (required); a `.gltf`'s buffers and images may sit beside it |
-| `anim` | animation module to run with the module |
+| `anim` | animation module to run on the module's model, or on a rigged `.glb` |
+| `bend` | `true` tests how a rigged model bends (see `3d-generation`) |
 | `out` | where to save the `.glb`; defaults to the module's stem |
 | `glb` | `false` to inspect live Three.js (no `.glb`, no glTF check) |
 | `export` | named function or `Object3D` export instead of `default`/`build` |
@@ -34,7 +35,7 @@ An **animation module** keeps clips in its own file: `animate(THREE, object, kit
 | `name` | name unnamed parts (`.glb` mode) |
 | `max_triangles` | warn above this many triangles |
 
-Checking a `.glb` writes nothing unless `height` or `ground` asks for a copy at `out`. With `glb: false` (for Three.js games), nothing is written, glTF validation and unnamed-material warnings are skipped, and `ShaderMaterial`, `Points`, `InstancedMesh` and the like render as they are.
+Checking a `.glb` writes nothing unless `height`, `ground`, `name` or `anim` makes a copy at `out`. `glb: false` (for Three.js games) writes nothing, skips glTF validation and unnamed-material warnings, and draws `ShaderMaterial`, `Points`, `InstancedMesh` and the like as they are.
 
 ## What it checks
 
@@ -65,17 +66,18 @@ Each clip is sampled at 16 frames. Idle, Walk, Run, Swim and flight (Fly, Hover,
 ## What it returns
 
 - The `.glb` with its clips, at `out`.
-- The report: size in metres, where the feet sit, mesh, triangle and draw-call counts, the heaviest parts, problems, warnings, materials with their maps, and one line per clip. On a clean pass it is short. With `view`, it starts with that part's own size and triangles.
+- The report: size in metres, where the feet sit, mesh, triangle and draw-call counts, heaviest parts, problems, warnings, materials and their maps, and a line per clip; short when clean. With `view`, it starts with that part's size and triangles.
 - From a file's second check in a session or job run, what changed since its last passing check: parts, triangles, height and clips.
-- The render sheet: 1200 × 800, front, right, back, left, top and three-quarter views over a labelled floor grid, height marked; "right" shows the model's left. The studio light has a room that metal and gloss reflect. With `view`, framed on that part.
-- The motion sheet, with `clip`: 8 frames from the side, 8 from the front, then all overlaid with trails.
+- The render sheet: 1200 × 800, front, right, back, left, top and three-quarter views over a labelled floor grid, height marked; "right" shows the model's left. With `view`, framed on that part.
+- The motion sheet, with `clip`: 8 frames from the side, 8 from the front, then all overlaid.
+- The bend sheet, with `bend`: up to eight poses.
 
 The agent sees the sheets only if its model reads images.
 
 ## What it doesn't do
 
-- It can't tell whether a model looks right, or decide when the agent is done.
-- It remembers only each file's last check (64 files) until a restart.
+- It can't tell whether a model looks right.
+- It remembers each file's last check (64 files) until a restart.
 - It finds knees, elbows and walks by name only.
 - It doesn't rig, skin, unwrap UVs or make lower-detail copies. To rig, see `3d-generation`.
 - It can't decode GPU-compressed textures (KTX2, DDS, Basis).
