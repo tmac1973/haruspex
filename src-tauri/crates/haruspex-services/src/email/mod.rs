@@ -20,11 +20,13 @@
 //! - `sub_agent` — email_summarize_message implementation (focused
 //!   chat completion that compresses one message body)
 //! - `parts` — files staged for a message being written
+//! - `commands` — what the email commands do, for the window and a browser
 //! - `service` — core's `EmailService` over all of the above
 
 pub mod auth;
 pub mod auth_results;
 pub mod body;
+pub mod commands;
 pub mod imap_client;
 pub mod notices;
 pub mod parser;

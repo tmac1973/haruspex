@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use haruspex_core::db::types::CodeLocation;
-use haruspex_core::db::{DeployTarget, UserDb};
+use haruspex_core::db::{DeployTarget, InstanceDb, UserDb};
 use haruspex_core::scope::{UserScope, UserScopes};
 use haruspex_core::workspaces::Workspaces;
 use serde::{Deserialize, Serialize};
@@ -61,6 +61,32 @@ pub struct UserFolders {
     pub hidden: Vec<PathBuf>,
 }
 
+impl UserFolders {
+    /// Where git runs for `user` on this computer: in the sandbox, writing
+    /// only in their own folders, for a server user who isn't an admin.
+    pub fn place_for(&self, db: &InstanceDb, user: Option<&str>) -> Result<Place, String> {
+        let user = match user {
+            Some(id) if access::is_held(db, user)? => id,
+            _ => return Ok(Place::Host),
+        };
+        let roots = match &self.workspaces {
+            Some(workspaces) => workspaces.roots_for(db, user)?.unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let there: Vec<PathBuf> = roots.into_iter().filter(|r| r.is_dir()).collect();
+        if there.is_empty() {
+            return Err("None of your folders is there yet: ask an admin to make it.".into());
+        }
+        Ok(Place::Held(Box::new(Confine {
+            writable: with_worktrees(&there),
+            hidden: self.hidden.clone(),
+            home: std::env::var_os("HOME").map(PathBuf::from),
+            no_network: true,
+            ..Confine::default()
+        })))
+    }
+}
+
 /// A project of any user's that deploys to an app.
 struct Sharing {
     user: Option<String>,
@@ -101,28 +127,13 @@ impl Deploy {
     /// time: what they may reach can change.
     fn place_of(&self, user: Option<&str>, wsl_distro: Option<&str>) -> Result<Place, String> {
         let db = self.scopes.instance();
-        let user = match user {
-            Some(id) if access::is_held(db, user)? => id,
-            _ => return Ok(Place::new(wsl_distro.map(str::to_string))),
-        };
-        if wsl_distro.is_some() {
+        if wsl_distro.is_some() && access::is_held(db, user)? {
             return Err("A project in WSL can't be deployed from a browser yet.".into());
         }
-        let roots = match &self.folders.workspaces {
-            Some(workspaces) => workspaces.roots_for(db, user)?.unwrap_or_default(),
-            None => Vec::new(),
-        };
-        let there: Vec<PathBuf> = roots.into_iter().filter(|r| r.is_dir()).collect();
-        if there.is_empty() {
-            return Err("None of your folders is there yet: ask an admin to make it.".into());
+        match wsl_distro {
+            Some(distro) => Ok(Place::new(Some(distro.to_string()))),
+            None => self.folders.place_for(db, user),
         }
-        Ok(Place::Held(Box::new(Confine {
-            writable: with_worktrees(&there),
-            hidden: self.folders.hidden.clone(),
-            home: std::env::var_os("HOME").map(PathBuf::from),
-            no_network: true,
-            ..Confine::default()
-        })))
     }
 
     /// The App Toolchest connection.

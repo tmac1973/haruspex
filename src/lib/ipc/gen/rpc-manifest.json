@@ -55,6 +55,129 @@
       ]
     },
     {
+      "name": "email_trash",
+      "args": "EmailMessageArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "EmailMessageArgs"
+      ]
+    },
+    {
+      "name": "email_send",
+      "args": "EmailSendArgs",
+      "channel": null,
+      "ret": "SendOutcome",
+      "imports": [
+        "EmailSendArgs",
+        "SendOutcome"
+      ]
+    },
+    {
+      "name": "email_part_drop",
+      "args": "EmailPartDropArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "EmailPartDropArgs"
+      ]
+    },
+    {
+      "name": "email_cancel",
+      "args": "EmailCancelArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "EmailCancelArgs"
+      ]
+    },
+    {
+      "name": "dav_list_events",
+      "args": "DavListEventsArgs",
+      "channel": null,
+      "ret": "CalendarQueryResult",
+      "imports": [
+        "CalendarQueryResult",
+        "DavListEventsArgs"
+      ]
+    },
+    {
+      "name": "dav_contact_addresses",
+      "args": "DavAccountsArgs",
+      "channel": null,
+      "ret": "ContactAddresses",
+      "imports": [
+        "ContactAddresses",
+        "DavAccountsArgs"
+      ]
+    },
+    {
+      "name": "weather_fetch",
+      "args": "WeatherFetchArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "WeatherFetchArgs"
+      ]
+    },
+    {
+      "name": "mcp_call_tool",
+      "args": "McpCallToolArgs",
+      "channel": null,
+      "ret": "McpCallOutcome",
+      "imports": [
+        "McpCallOutcome",
+        "McpCallToolArgs"
+      ]
+    },
+    {
+      "name": "code_git_status",
+      "args": "GitFolderArgs",
+      "channel": null,
+      "ret": "GitStatus | null",
+      "imports": [
+        "GitFolderArgs",
+        "GitStatus"
+      ]
+    },
+    {
+      "name": "code_git_branches",
+      "args": "GitFolderArgs",
+      "channel": null,
+      "ret": "Array<string>",
+      "imports": [
+        "GitFolderArgs"
+      ]
+    },
+    {
+      "name": "code_git_switch",
+      "args": "GitSwitchArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "GitSwitchArgs"
+      ]
+    },
+    {
+      "name": "code_git_create_branch",
+      "args": "GitCreateBranchArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "GitCreateBranchArgs"
+      ]
+    },
+    {
+      "name": "code_git_worktree_remove",
+      "args": "GitWorktreeArgs",
+      "channel": null,
+      "ret": "WorktreeRemoval",
+      "imports": [
+        "GitWorktreeArgs",
+        "WorktreeRemoval"
+      ]
+    },
+    {
       "name": "dav_discover_collections",
       "args": "DavAccountArgs",
       "channel": null,

@@ -4,7 +4,8 @@ import { __emitCoreEventForTest } from '#lib/stores/coreEventBridge.svelte.ts';
 import { __resetSessionRoleForTest, resolveSessionRole } from '#lib/stores/sessionRole.svelte.ts';
 import { defaults, SETTINGS_KEY } from '#lib/stores/settings/defaults.ts';
 import { followSettingsChangedElsewhere } from '#lib/stores/settings/followElsewhere.ts';
-import { hydrateSettingsFromSqlite, PAGE_ID } from '#lib/stores/settings/sqliteSync.ts';
+import { PAGE_ID } from '#lib/ipc/pageId.ts';
+import { hydrateSettingsFromSqlite } from '#lib/stores/settings/sqliteSync.ts';
 import {
 	getSettings,
 	reloadSettingsFromStorage,

@@ -38,7 +38,7 @@
 		runningMcpUpdate,
 		updateMcpServer
 	} from '#lib/stores/mcpUpdate.svelte.ts';
-	import { invoke } from '@tauri-apps/api/core';
+	import { callRpc } from '#lib/ipc/transport.ts';
 	import DownloadProgressBar from '#lib/components/settings/DownloadProgressBar.svelte';
 	import { addonStepIndex, pickAndInstallAddon } from '#lib/stores/mcpAddon.ts';
 	import McpToolList from '#lib/components/settings/McpToolList.svelte';
@@ -481,7 +481,7 @@
 		{#if runningUpdate.progress}
 			<DownloadProgressBar
 				progress={runningUpdate.progress}
-				oncancel={() => void invoke('mcp_cancel_install')}
+				oncancel={() => void callRpc('mcp_cancel_install')}
 			/>
 		{/if}
 	{/if}

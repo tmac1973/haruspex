@@ -332,8 +332,15 @@ pub fn dispatch(
             let closes = (cmd == "shell_kill")
                 .then(|| args.get("sessionId").and_then(Value::as_u64))
                 .flatten();
+            let page = matches!(cmd, "shell_spawn" | "shell_restart")
+                .then(|| args.get("page").and_then(Value::as_str).map(str::to_string))
+                .flatten();
             match pty.dispatch(cmd, args, &caller) {
                 Ok(Some(val)) => {
+                    let started = val.get("sessionId").and_then(Value::as_u64);
+                    if let (Some(page), Some(id)) = (page, started) {
+                        end_with_page(state, role, &page, id);
+                    }
                     // The agent's turn there has no terminal left, and a page
                     // that closed sends nothing else to stop it.
                     if let (Some(id), Some(shell)) = (closes, state.shell.as_ref()) {
@@ -346,6 +353,25 @@ pub fn dispatch(
             }
         }
     }
+}
+
+/// End terminal `id` of `role`'s, and the agent's turn in it, once `page` is
+/// gone (`pages`). One closed by then is not there, which is fine.
+fn end_with_page(state: &HttpApiState, role: &crate::http_api::Role, page: &str, id: u64) {
+    let (Some(pty), turns) = (state.shell_pty.clone(), state.shell.clone()) else {
+        return;
+    };
+    let user = role.user_id().map(str::to_string);
+    let caller = TerminalCaller {
+        user_id: user.clone(),
+        kind: TerminalKind::Own,
+    };
+    state.pages.shell(role.user_id(), page, move || {
+        let _ = pty.dispatch("shell_kill", json!({ "sessionId": id }), &caller);
+        if let Some(turns) = turns {
+            turns.cancel_turn(user.as_deref(), &id.to_string());
+        }
+    });
 }
 
 #[cfg(test)]

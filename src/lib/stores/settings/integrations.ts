@@ -11,7 +11,7 @@ import {
 	type StoredApiKey
 } from '#lib/stores/settings/types.ts';
 import { commit, getSettings } from '#lib/stores/settings/state.ts';
-import { PAGE_ID } from '#lib/stores/settings/sqliteSync.ts';
+import { PAGE_ID } from '#lib/ipc/pageId.ts';
 import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { errMessage } from '#lib/utils/error.ts';

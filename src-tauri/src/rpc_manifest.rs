@@ -1691,6 +1691,138 @@ pub struct EmailMessageArgs {
     pub message_id: String,
 }
 
+/// Arguments for `email_send`.
+#[derive(ts_rs::TS)]
+#[ts(export, rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct EmailSendArgs {
+    pub account: haruspex_services::email::auth::EmailAccount,
+    pub message: haruspex_services::email::smtp_client::OutgoingMessage,
+}
+
+/// Arguments for `email_part_drop`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct EmailPartDropArgs {
+    pub ids: Vec<String>,
+}
+
+/// Arguments for `email_cancel`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct EmailCancelArgs {
+    pub call_id: String,
+}
+
+/// Arguments for `dav_list_events`.
+#[derive(ts_rs::TS)]
+#[ts(export, rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct DavListEventsArgs {
+    pub accounts: Vec<crate::integrations::dav::account::DavAccount>,
+    #[ts(optional = nullable)]
+    pub start: Option<String>,
+    #[ts(optional = nullable)]
+    pub end: Option<String>,
+    #[ts(optional = nullable)]
+    pub calendar: Option<String>,
+    #[ts(optional = nullable)]
+    pub time_zone: Option<String>,
+    #[ts(optional = nullable)]
+    pub proxy: Option<crate::proxy::ProxyConfig>,
+}
+
+/// Arguments for `dav_contact_addresses`.
+#[derive(ts_rs::TS)]
+#[ts(export, rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct DavAccountsArgs {
+    pub accounts: Vec<crate::integrations::dav::account::DavAccount>,
+    #[ts(optional = nullable)]
+    pub proxy: Option<crate::proxy::ProxyConfig>,
+}
+
+/// Arguments for `weather_fetch`.
+#[derive(ts_rs::TS)]
+#[ts(export, rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct WeatherFetchArgs {
+    pub url: String,
+    #[ts(optional = nullable)]
+    pub proxy: Option<crate::proxy::ProxyConfig>,
+}
+
+/// Arguments for `mcp_call_tool`. A browser's call answers no questions, so
+/// there the last three are ignored.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct McpCallToolArgs {
+    pub id: String,
+    pub name: String,
+    #[ts(type = "Record<string, unknown>")]
+    pub arguments: serde_json::Value,
+    #[ts(optional, type = "Record<string, unknown> | null")]
+    pub input_responses: Option<serde_json::Value>,
+    #[ts(optional = nullable)]
+    pub request_state: Option<String>,
+    #[ts(optional = nullable)]
+    pub can_ask: Option<bool>,
+}
+
+/// Arguments for `code_git_status` and `code_git_branches`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct GitFolderArgs {
+    pub folder: String,
+    #[ts(optional = nullable)]
+    pub wsl_distro: Option<String>,
+}
+
+/// Arguments for `code_git_switch`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct GitSwitchArgs {
+    pub folder: String,
+    pub branch: String,
+    #[ts(optional = nullable)]
+    pub wsl_distro: Option<String>,
+}
+
+/// Arguments for `code_git_create_branch`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct GitCreateBranchArgs {
+    pub folder: String,
+    pub branch: String,
+    #[ts(optional = nullable)]
+    pub from: Option<String>,
+    #[ts(optional = nullable)]
+    pub wsl_distro: Option<String>,
+}
+
+/// Arguments for `code_git_worktree_remove`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct GitWorktreeArgs {
+    pub path: String,
+    #[ts(optional = nullable)]
+    pub wsl_distro: Option<String>,
+}
+
 /// Arguments for `email_forget_session`.
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
@@ -1719,6 +1851,19 @@ typed_commands! {
     email_test_smtp(EmailAccountArgs) -> ();
     email_mark_read(EmailMessageArgs) -> ();
     email_pictures(EmailPicturesArgs) -> HashMap<String, String>;
+    email_trash(EmailMessageArgs) -> ();
+    email_send(EmailSendArgs) -> haruspex_services::email::commands::SendOutcome;
+    email_part_drop(EmailPartDropArgs) -> ();
+    email_cancel(EmailCancelArgs) -> ();
+    dav_list_events(DavListEventsArgs) -> haruspex_services::dav::commands::CalendarQueryResult;
+    dav_contact_addresses(DavAccountsArgs) -> haruspex_services::dav::contact_book::ContactAddresses;
+    weather_fetch(WeatherFetchArgs) -> String;
+    mcp_call_tool(McpCallToolArgs) -> haruspex_services::mcp::types::McpCallOutcome;
+    code_git_status(GitFolderArgs) -> Option<haruspex_services::code::git::GitStatus>;
+    code_git_branches(GitFolderArgs) -> Vec<String>;
+    code_git_switch(GitSwitchArgs) -> ();
+    code_git_create_branch(GitCreateBranchArgs) -> ();
+    code_git_worktree_remove(GitWorktreeArgs) -> haruspex_services::code::git::WorktreeRemoval;
     dav_discover_collections(DavAccountArgs) -> haruspex_services::dav::commands::DavCollections;
     google_sign_out(DavAccountArgs) -> ();
     inference_acquire(InferenceAcquireArgs) -> TicketDto;

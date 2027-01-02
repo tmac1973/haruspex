@@ -4,7 +4,7 @@
 use crate::http_api::rpc_util::user_db;
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{AppendHeaders, IntoResponse};
 use axum::routing::{get, post};
@@ -36,6 +36,8 @@ pub struct HttpApiState {
     pub code: Option<Arc<CodeTurnService>>,
     pub shell: Option<Arc<ShellTurnService>>,
     pub shell_pty: Option<Arc<dyn ShellPtyBridge>>,
+    /// The browser pages that are there, whose shells end after them.
+    pub pages: crate::http_api::Pages,
     pub jobs: Arc<JobRunner>,
     pub auth: AuthConfig,
     pub web_interaction: WebInteractionDelegate,
@@ -66,6 +68,7 @@ impl HttpApiState {
             code: None,
             shell: None,
             shell_pty: None,
+            pages: Default::default(),
             jobs,
             auth,
             web_interaction,
@@ -798,8 +801,16 @@ async fn peer_turn(
     }
 }
 
+/// `/api/v1/events?page=`: the page that reads the stream.
+#[derive(serde::Deserialize)]
+struct EventsQuery {
+    #[serde(default)]
+    page: Option<String>,
+}
+
 async fn sse_events(
     State(state): State<HttpApiState>,
+    Query(query): Query<EventsQuery>,
     peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
@@ -813,11 +824,14 @@ async fn sse_events(
     let last_id = headers
         .get("last-event-id")
         .map(|v| v.to_str().unwrap_or_default().trim().to_string());
+    let page = query.page.filter(|_| role.is_owner());
+    let page = page.and_then(|id| state.pages.stream(role.user_id(), &id));
     let access = StreamAccess {
         watch,
         token: crate::http_api::auth::session_cookie(&headers),
         role_now: Box::new(move || state.auth.still_allowed(&headers, ip)),
         stopping: state.stopping,
+        page,
     };
     event_stream(
         state.core.events.clone(),

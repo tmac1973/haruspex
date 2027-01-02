@@ -12,7 +12,7 @@
 	 * to look otherwise would be the opposite of the transparency this exists
 	 * for.
 	 */
-	import { invoke } from '@tauri-apps/api/core';
+	import { callRpc } from '#lib/ipc/transport.ts';
 	import type { SearchStep } from '#lib/agent/turnTypes.ts';
 	import type { RecalledMemory } from '#lib/agent/memory/stepName.ts';
 	import { refreshMemoryCount } from '#lib/stores/memory.svelte.ts';
@@ -32,7 +32,7 @@
 
 	async function forget(id: string) {
 		try {
-			await invoke('memory_delete', { id });
+			await callRpc('memory_delete', { id });
 			deleted = { ...deleted, [id]: true };
 			void refreshMemoryCount();
 		} catch {

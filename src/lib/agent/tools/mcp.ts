@@ -25,7 +25,6 @@
  * Core runs them for any other turn, with its own loop (`tools/mcp.rs`).
  */
 
-import { invoke } from '@tauri-apps/api/core';
 import type { McpToolDescriptor } from '#lib/ipc/gen/McpToolDescriptor.ts';
 import type { McpCallOutcome } from '#lib/ipc/gen/McpCallOutcome.ts';
 import type { McpInputRequest } from '#lib/ipc/gen/McpInputRequest.ts';
@@ -265,7 +264,7 @@ async function callRounds(
 	for (let round = 0; round < MAX_MRTR_ROUNDS; round++) {
 		let outcome: McpCallOutcome;
 		try {
-			outcome = await invoke<McpCallOutcome>('mcp_call_tool', {
+			outcome = await rpc.mcp_call_tool({
 				id: serverId,
 				name: descriptor.name,
 				arguments: args,

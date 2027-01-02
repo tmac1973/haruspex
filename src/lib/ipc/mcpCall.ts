@@ -3,7 +3,7 @@
  * no input round trips. For Home cards that read a server's tools with no
  * model (GitHub, Google Calendar). Chat's calls go through `agent/tools/mcp.ts`.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { McpCallOutcome } from '#lib/ipc/gen/McpCallOutcome.ts';
 
 export function callMcpToolDirect(
@@ -11,11 +11,5 @@ export function callMcpToolDirect(
 	name: string,
 	args: Record<string, unknown>
 ): Promise<McpCallOutcome> {
-	return invoke<McpCallOutcome>('mcp_call_tool', {
-		id: serverId,
-		name,
-		arguments: args,
-		inputResponses: null,
-		requestState: null
-	});
+	return rpc.mcp_call_tool({ id: serverId, name, arguments: args });
 }

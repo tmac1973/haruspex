@@ -1,0 +1,77 @@
+/* A printed document: the print window's page, and a browser's printout. */
+
+/* Paper is white whatever the app's theme. */
+.paper {
+	max-width: 760px;
+	margin: 16px auto;
+	padding: 32px 40px;
+	background: #fff;
+	color: #1f1c17;
+	font-family: system-ui, sans-serif;
+	line-height: 1.5;
+	box-shadow: 0 1px 4px rgb(0 0 0 / 0.15);
+}
+
+.paper a {
+	color: #1f4f8a;
+}
+
+.paper img {
+	max-width: 100%;
+	break-inside: avoid;
+}
+
+.paper table {
+	border-collapse: collapse;
+	margin: 1rem 0;
+}
+
+.paper th,
+.paper td {
+	border: 1px solid #bbb;
+	padding: 4px 10px;
+	text-align: left;
+}
+
+.paper th {
+	background: #f4f1ea;
+}
+
+.paper pre {
+	background: #f6f6f6;
+	color: #1f1c17;
+	padding: 0.75rem;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.paper .code-header {
+	font-size: 0.75rem;
+	color: #666;
+}
+
+.paper .turn {
+	margin-top: 1.5rem;
+}
+
+.paper .turn h2 {
+	font-size: 0.8rem;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	color: #666;
+	margin: 0 0 0.25rem;
+}
+
+.paper .turn[data-role='user'] {
+	border-left: 3px solid #ccc;
+	padding-left: 12px;
+}
+
+@media print {
+	.paper {
+		max-width: none;
+		margin: 0;
+		padding: 0;
+		box-shadow: none;
+	}
+}

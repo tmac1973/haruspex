@@ -45,6 +45,7 @@ use crate::app_toolchest::upload;
 use crate::app_toolchest::{access, status_of_saved};
 use crate::code::checkpoints;
 use crate::code::files;
+use crate::code::git::{self, Place};
 use crate::code::github_pr::ops as pr_ops;
 use crate::code::github_pr::watch::PrHost;
 use crate::code::project;
@@ -591,6 +592,25 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("notebook_backup_restore_upload", HostRpcAccess::Drive),
     ("get_diagnostics", HostRpcAccess::Read),
     ("mcp_server_logs", HostRpcAccess::Read),
+    // The rest of Logs. On a server with users they are an admin's
+    // (`LOG_READS`, `INSTANCE_CHANGES`), but for the search counters.
+    ("get_search_stats", HostRpcAccess::Read),
+    ("get_app_logs", HostRpcAccess::Read),
+    ("get_tts_logs", HostRpcAccess::Read),
+    ("speech_to_text_logs", HostRpcAccess::Read),
+    ("whisper_video_logs", HostRpcAccess::Read),
+    ("comfy_logs", HostRpcAccess::Read),
+    ("get_llama_crash_log", HostRpcAccess::Read),
+    ("reset_lifetime_search_stats", HostRpcAccess::Drive),
+    ("clear_app_logs", HostRpcAccess::Drive),
+    ("clear_server_logs", HostRpcAccess::Drive),
+    ("clear_tts_logs", HostRpcAccess::Drive),
+    ("speech_to_text_clear_logs", HostRpcAccess::Drive),
+    ("whisper_video_clear_logs", HostRpcAccess::Drive),
+    ("image_engine_clear_logs", HostRpcAccess::Drive),
+    ("comfy_clear_logs", HostRpcAccess::Drive),
+    ("mcp_clear_server_logs", HostRpcAccess::Drive),
+    ("clear_llama_crash_log", HostRpcAccess::Drive),
     // Settings → MCP servers (`mcp_rpc.rs`): servers are named by id, and
     // what starts comes from Settings as stored.
     ("mcp_catalog", HostRpcAccess::Read),
@@ -714,6 +734,24 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("email_test_smtp", HostRpcAccess::Drive),
     ("dav_discover_collections", HostRpcAccess::Drive),
     ("google_sign_out", HostRpcAccess::Drive),
+    // Home's cards and the Review email dialog: accounts are named by id and
+    // used as the caller saved them.
+    ("email_list_recent", HostRpcAccess::Read),
+    ("email_open", HostRpcAccess::Read),
+    ("email_reply_context", HostRpcAccess::Read),
+    ("email_pictures", HostRpcAccess::Read),
+    ("email_cancel", HostRpcAccess::Read),
+    ("email_mark_read", HostRpcAccess::Drive),
+    ("email_trash", HostRpcAccess::Drive),
+    ("email_send", HostRpcAccess::Drive),
+    ("email_part_stage_upload", HostRpcAccess::Drive),
+    ("email_part_drop", HostRpcAccess::Drive),
+    ("dav_list_events", HostRpcAccess::Read),
+    ("dav_contact_addresses", HostRpcAccess::Read),
+    ("weather_fetch", HostRpcAccess::Read),
+    // The GitHub and Google Calendar tools Home's cards and File as GitHub
+    // issue call with no model.
+    ("mcp_call_tool", HostRpcAccess::Drive),
     // Background tasks: their cards, Stop, and the notices a chat or Code
     // session takes when it opens in the browser.
     ("task_list", HostRpcAccess::Read),
@@ -747,6 +785,13 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     // New project in the New session dialog. Core has checked its folder
     // (`folder_arg`).
     ("code_project_create", HostRpcAccess::Drive),
+    // The Code header's branch menu and a fork's worktree, in a folder core
+    // has checked.
+    ("code_git_status", HostRpcAccess::Read),
+    ("code_git_branches", HostRpcAccess::Read),
+    ("code_git_switch", HostRpcAccess::Drive),
+    ("code_git_create_branch", HostRpcAccess::Drive),
+    ("code_git_worktree_remove", HostRpcAccess::Drive),
     // The App Toolchest app a project deploys to: making one, new git access
     // to it, and forgetting it.
     ("deploy_target_get", HostRpcAccess::Read),
@@ -782,6 +827,10 @@ fn folder_arg(cmd: &str) -> Option<FolderArg> {
         "deploy_folder" | "deploy_repository_create" | "deploy_adopt" => {
             Some(FolderArg::At("folder"))
         }
+        "code_git_status" | "code_git_branches" | "code_git_switch" | "code_git_create_branch" => {
+            Some(FolderArg::At("folder"))
+        }
+        "code_git_worktree_remove" => Some(FolderArg::At("path")),
         _ => None,
     }
 }
@@ -834,6 +883,23 @@ fn not_wsl(distro: Option<&str>) -> Result<(), String> {
         Some(_) => Err("A project in WSL can't be deployed from a browser yet.".into()),
         None => Ok(()),
     }
+}
+
+/// Where git runs for `caller` in a folder core checked, which is on this
+/// computer itself.
+fn git_place(
+    env: &dyn HostRpcEnv,
+    caller: &HostRpcCaller,
+    wsl_distro: Option<&str>,
+) -> Result<Place, String> {
+    if wsl_distro.is_some() {
+        return Err("A project in WSL can't be reached from a browser yet.".into());
+    }
+    UserFolders {
+        workspaces: env.workspaces(),
+        hidden: vec![env.data_dir()?, env.cache_dir()?],
+    }
+    .place_for(env.db(), caller.user_id.as_deref())
 }
 
 /// What the deploy commands run over, for `caller`.
@@ -1037,6 +1103,27 @@ const INSTANCE_CHANGES: &[&str] = &[
     // The probe reaches addresses on the server's own network, and the
     // connection it is about is the admins'.
     "app_toolchest_probe",
+    "reset_lifetime_search_stats",
+    "clear_app_logs",
+    "clear_server_logs",
+    "clear_tts_logs",
+    "speech_to_text_clear_logs",
+    "whisper_video_clear_logs",
+    "image_engine_clear_logs",
+    "comfy_clear_logs",
+    "mcp_clear_server_logs",
+    "clear_llama_crash_log",
+];
+
+/// Logs of what the server did for everyone, which on a server with users
+/// only an admin reads.
+const LOG_READS: &[&str] = &[
+    "get_app_logs",
+    "get_tts_logs",
+    "speech_to_text_logs",
+    "whisper_video_logs",
+    "comfy_logs",
+    "get_llama_crash_log",
 ];
 
 const ADMINS_ONLY: &str = "Only an admin can change this: it applies to everyone on this server.";
@@ -1067,6 +1154,91 @@ fn not_their_sign_in(
         && !haruspex_core::tools::mcp::access::is_own_server(db, &file()?, id)
     {
         return Err(format!("You have no MCP server '{id}' of your own"));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GitFolder {
+    #[serde(default)]
+    wsl_distro: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GitBranch {
+    branch: String,
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    wsl_distro: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EmailPartUpload {
+    upload: String,
+    name: String,
+    mime: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpToolCall {
+    id: String,
+    name: String,
+    #[serde(default)]
+    arguments: Option<serde_json::Map<String, Value>>,
+}
+
+/// The tools a page calls with no model: on GitHub (either entry) Home's
+/// card and File as GitHub issue, on Google Calendar the meetings card. Any
+/// other call goes through a turn, whose approval this would skip.
+const GITHUB_PAGE_TOOLS: &[&str] = &[
+    "get_me",
+    "search_repositories",
+    "list_issues",
+    "issue_read",
+    "search_pull_requests",
+    "list_label",
+    "issue_write",
+    "add_issue_comment",
+];
+const CALENDAR_PAGE_TOOLS: &[&str] = &["list_events"];
+
+/// Whether a page may call `tool` on server `id`, one of the `servers` its
+/// user may use. Someone who isn't an admin keeps to the tools left on.
+fn may_call_tool(servers: &[Value], id: &str, tool: &str, admin: bool) -> Result<(), String> {
+    let text = |s: &Value, path: &str| s.pointer(path).and_then(Value::as_str).map(str::to_string);
+    let server = servers
+        .iter()
+        .find(|s| text(s, "/id").as_deref() == Some(id))
+        .ok_or("That MCP server isn't shared with you.")?;
+    if server.get("enabled").and_then(Value::as_bool) != Some(true) {
+        return Err("That MCP server is off.".into());
+    }
+    let (kind, entry) = (
+        text(server, "/source/kind"),
+        text(server, "/source/entryId"),
+    );
+    let allowed = match (kind.as_deref(), entry.as_deref()) {
+        (Some("catalog"), Some("github")) | (Some("remote"), Some("github-hosted")) => {
+            GITHUB_PAGE_TOOLS
+        }
+        (Some("remote"), Some("google-calendar")) => CALENDAR_PAGE_TOOLS,
+        _ => &[],
+    };
+    if !allowed.contains(&tool) {
+        return Err("This server's tools run in a turn only.".into());
+    }
+    let off = server
+        .get("toolEnabled")
+        .and_then(|t| t.get(tool))
+        .and_then(Value::as_bool)
+        == Some(false);
+    if off && !admin {
+        return Err("An admin turned that tool off.".into());
     }
     Ok(())
 }
@@ -1111,6 +1283,9 @@ fn hidden_server(
 
 /// Why `caller` may not run `cmd`, when they may not.
 fn refused(cmd: &str, caller: &HostRpcCaller) -> Option<String> {
+    if LOG_READS.contains(&cmd) && own_caller(caller).is_some() {
+        return Some("Only an admin can read this log: it covers everyone on this server.".into());
+    }
     (INSTANCE_CHANGES.contains(&cmd)
         && !OWN_SERVER_CHANGES.contains(&cmd)
         && own_caller(caller).is_some())
@@ -1149,7 +1324,13 @@ async fn call(
     let e: &dyn HostRpcEnv = &*env;
     let db = e.db();
     if integrations_rpc::COMMANDS.contains(&cmd) {
-        return integrations_rpc::call(cmd, args, &caller, stored_proxy(db)).await;
+        let on = integrations_rpc::On {
+            db,
+            user: &e.scopes().get(caller.user_id.as_deref())?.db,
+            caller: &caller,
+            proxy: stored_proxy(db),
+        };
+        return integrations_rpc::call(cmd, args, on).await;
     }
     // The caller's own file, for the MCP servers they added themselves.
     let own_file = || e.scopes().get(caller.user_id.as_deref()).map(|s| s.db);
@@ -1258,6 +1439,55 @@ async fn call(
                 return Err("A project in WSL can't be made from a browser yet.".into());
             }
             to_json(project::create(&a).await?)
+        }
+        "code_git_status" => {
+            let a: GitFolder = parse(args)?;
+            let place = git_place(e, &caller, a.wsl_distro.as_deref())?;
+            to_json(git::status_in(&place, &checked_folder(&caller)?).await?)
+        }
+        "code_git_branches" => {
+            let a: GitFolder = parse(args)?;
+            let place = git_place(e, &caller, a.wsl_distro.as_deref())?;
+            to_json(git::branches_in(&place, &checked_folder(&caller)?).await?)
+        }
+        "code_git_switch" => {
+            let a: GitBranch = parse(args)?;
+            let place = git_place(e, &caller, a.wsl_distro.as_deref())?;
+            git::switch_in(&place, &checked_folder(&caller)?, &a.branch).await?;
+            Ok(Value::Null)
+        }
+        "code_git_create_branch" => {
+            let a: GitBranch = parse(args)?;
+            let place = git_place(e, &caller, a.wsl_distro.as_deref())?;
+            let (folder, from) = (checked_folder(&caller)?, a.from.as_deref());
+            git::create_branch_in(&place, &folder, &a.branch, from).await?;
+            Ok(Value::Null)
+        }
+        "code_git_worktree_remove" => {
+            let a: GitFolder = parse(args)?;
+            let place = git_place(e, &caller, a.wsl_distro.as_deref())?;
+            to_json(git::remove_worktree_in(&place, &checked_folder(&caller)?).await?)
+        }
+        "email_part_stage_upload" => {
+            let a: EmailPartUpload = parse(args)?;
+            let path = staging::path_in(&staging_dir(e, &caller)?, &a.upload)?;
+            let bytes = std::fs::read(&path).map_err(|e| format!("Can't read the upload: {e}"))?;
+            let _ = std::fs::remove_file(&path);
+            let owner = caller.user_id.as_deref();
+            to_json(crate::email::parts::stage(owner, &a.name, &a.mime, bytes)?)
+        }
+        "mcp_call_tool" => {
+            let a: McpToolCall = parse(args)?;
+            let who = caller.user_id.as_deref();
+            let servers =
+                haruspex_core::tools::mcp::access::servers_json_for(db, who, &own_file()?);
+            may_call_tool(&servers, &a.id, &a.name, caller.admin || who.is_none())?;
+            let asks = false;
+            to_json(
+                e.mcp()
+                    .call_tool(&a.id, &a.name, a.arguments, None, None, asks)
+                    .await?,
+            )
         }
         "deploy_target_get" => {
             let a: targets::DeploySessionArgs = parse(args)?;
@@ -1616,6 +1846,59 @@ async fn call(
             )
             .await;
             to_json(d)
+        }
+        "get_search_stats" => to_json(crate::proxy::search_stats(e.web())?),
+        "reset_lifetime_search_stats" => {
+            e.web().sink.reset_lifetime()?;
+            Ok(Value::Null)
+        }
+        "get_app_logs" => to_json(crate::app_log::get_app_logs()),
+        "clear_app_logs" => {
+            crate::app_log::clear_app_logs();
+            Ok(Value::Null)
+        }
+        "clear_server_logs" => {
+            e.llama().clear_logs().await;
+            Ok(Value::Null)
+        }
+        "get_tts_logs" => to_json(e.media_host().koko.get_logs().await),
+        "clear_tts_logs" => {
+            e.media_host().koko.clear_logs().await;
+            Ok(Value::Null)
+        }
+        "speech_to_text_logs" => {
+            to_json(e.speech_to_text().logs(&e.media_host().transcriber).await)
+        }
+        "speech_to_text_clear_logs" => {
+            let transcriber = e.media_host().transcriber;
+            e.speech_to_text().clear_logs(&transcriber).await;
+            Ok(Value::Null)
+        }
+        "whisper_video_logs" => to_json(e.media_host().transcriber.whisper.0.get_logs().await),
+        "whisper_video_clear_logs" => {
+            e.media_host().transcriber.whisper.0.clear_logs().await;
+            Ok(Value::Null)
+        }
+        "image_engine_clear_logs" => {
+            e.image_engine().clear_logs().await;
+            Ok(Value::Null)
+        }
+        "comfy_logs" => to_json(crate::comfy::comfy_logs().await),
+        "comfy_clear_logs" => {
+            crate::comfy::comfy_clear_logs().await;
+            Ok(Value::Null)
+        }
+        "get_llama_crash_log" => to_json(crate::server::crash_telemetry::read(
+            e.llama_host().crash_log_dir().as_deref(),
+        )),
+        "clear_llama_crash_log" => {
+            crate::server::crash_telemetry::clear(e.llama_host().crash_log_dir().as_deref());
+            Ok(Value::Null)
+        }
+        "mcp_clear_server_logs" => {
+            let a: McpLogs = parse(args)?;
+            e.mcp().clear_logs(&a.id).await;
+            Ok(Value::Null)
         }
         "mcp_server_logs" => {
             let a: McpLogs = parse(args)?;
@@ -2378,6 +2661,78 @@ mod tests {
         assert!(openrouter_key_saved(&db, "k-inference").unwrap());
         assert!(!openrouter_key_saved(&db, "k-toolchest").unwrap());
         assert!(!openrouter_key_saved(&db, "k-brave").unwrap());
+    }
+
+    #[test]
+    fn a_page_calls_only_its_own_tools_on_servers_it_may_use() {
+        let servers = [
+            json!({ "id": "gh", "enabled": true, "toolEnabled": { "issue_write": false },
+                "source": { "kind": "remote", "entryId": "github-hosted" } }),
+            json!({ "id": "cal", "enabled": true,
+                "source": { "kind": "remote", "entryId": "google-calendar" } }),
+            json!({ "id": "off", "enabled": false,
+                "source": { "kind": "catalog", "entryId": "github" } }),
+            json!({ "id": "files", "enabled": true,
+                "source": { "kind": "catalog", "entryId": "filesystem" } }),
+        ];
+        let may = |id, tool, admin| may_call_tool(&servers, id, tool, admin).is_ok();
+        assert!(may("gh", "list_issues", false));
+        assert!(may("cal", "list_events", false));
+        // Not a page's tool, another server's tool, off, or not theirs.
+        assert!(!may("gh", "delete_file", true));
+        assert!(!may("cal", "create_event", true));
+        assert!(!may("files", "list_issues", true));
+        assert!(!may("off", "list_issues", true));
+        assert!(!may("someone-elses", "list_issues", false));
+        // Turned off in Settings: an admin's own click still goes.
+        assert!(!may("gh", "issue_write", false));
+        assert!(may("gh", "issue_write", true));
+    }
+
+    #[test]
+    fn everyones_logs_are_an_admins() {
+        let ann = HostRpcCaller {
+            user_id: Some("ann".into()),
+            admin: true,
+            ..Default::default()
+        };
+        let bob = HostRpcCaller {
+            user_id: Some("bob".into()),
+            ..Default::default()
+        };
+        // A server with no users, and the desktop.
+        let nobody = HostRpcCaller::default();
+        for cmd in LOG_READS.iter().chain(&["reset_lifetime_search_stats"]) {
+            assert!(refused(cmd, &bob).is_some(), "{cmd}");
+            assert!(refused(cmd, &ann).is_none(), "{cmd}");
+            assert!(refused(cmd, &nobody).is_none(), "{cmd}");
+        }
+        assert!(refused("get_search_stats", &bob).is_none());
+    }
+
+    /// Logs opens in a browser too: a command it reads or clears with that
+    /// isn't answered leaves its tab loading for ever.
+    #[test]
+    fn logs_works_in_a_browser() {
+        let page = include_str!("../../../../../src/lib/components/LogViewer.svelte");
+        let called = page.split("rpc.").skip(1).map(|rest| {
+            rest.split(|c: char| !(c.is_ascii_lowercase() || c == '_'))
+                .next()
+                .unwrap()
+        });
+        let mut seen = 0;
+        for cmd in called.filter(|c| c.contains('_') && *c != "feedback_redact") {
+            assert!(COMMANDS.iter().any(|(c, _)| *c == cmd), "{cmd}");
+            seen += 1;
+        }
+        assert!(seen > 15, "{seen}");
+    }
+
+    #[test]
+    fn every_git_command_has_its_folder_checked() {
+        for (cmd, _) in COMMANDS.iter().filter(|(c, _)| c.starts_with("code_git_")) {
+            assert!(folder_arg(cmd).is_some(), "{cmd}");
+        }
     }
 
     /// Who may run each is tested command by command

@@ -33,6 +33,7 @@ import type { BackupSftpProbeArgs } from '#lib/ipc/gen/BackupSftpProbeArgs.ts';
 import type { BackupSftpRestoreStageArgs } from '#lib/ipc/gen/BackupSftpRestoreStageArgs.ts';
 import type { BackupSummary } from '#lib/ipc/gen/BackupSummary.ts';
 import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
+import type { CalendarQueryResult } from '#lib/ipc/gen/CalendarQueryResult.ts';
 import type { CameraAimArgs } from '#lib/ipc/gen/CameraAimArgs.ts';
 import type { CameraAimResult } from '#lib/ipc/gen/CameraAimResult.ts';
 import type { CameraAlertSendArgs } from '#lib/ipc/gen/CameraAlertSendArgs.ts';
@@ -101,6 +102,7 @@ import type { CodeTurnOutcomeArgs } from '#lib/ipc/gen/CodeTurnOutcomeArgs.ts';
 import type { CodeWriteOverflowArgs } from '#lib/ipc/gen/CodeWriteOverflowArgs.ts';
 import type { CombinedSearchStats } from '#lib/ipc/gen/CombinedSearchStats.ts';
 import type { CompanionStatus } from '#lib/ipc/gen/CompanionStatus.ts';
+import type { ContactAddresses } from '#lib/ipc/gen/ContactAddresses.ts';
 import type { ConversationSummary } from '#lib/ipc/gen/ConversationSummary.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
 import type { CoreEphemeralCancelArgs } from '#lib/ipc/gen/CoreEphemeralCancelArgs.ts';
@@ -113,7 +115,9 @@ import type { CoreInteractionReplyArgs } from '#lib/ipc/gen/CoreInteractionReply
 import type { CoreResetPythonArgs } from '#lib/ipc/gen/CoreResetPythonArgs.ts';
 import type { CoreRunPythonArgs } from '#lib/ipc/gen/CoreRunPythonArgs.ts';
 import type { DavAccountArgs } from '#lib/ipc/gen/DavAccountArgs.ts';
+import type { DavAccountsArgs } from '#lib/ipc/gen/DavAccountsArgs.ts';
 import type { DavCollections } from '#lib/ipc/gen/DavCollections.ts';
+import type { DavListEventsArgs } from '#lib/ipc/gen/DavListEventsArgs.ts';
 import type { DbConversationIdArgs } from '#lib/ipc/gen/DbConversationIdArgs.ts';
 import type { DbConversationTitleArgs } from '#lib/ipc/gen/DbConversationTitleArgs.ts';
 import type { DbReplaceMessagesArgs } from '#lib/ipc/gen/DbReplaceMessagesArgs.ts';
@@ -144,9 +148,12 @@ import type { DriveProbe } from '#lib/ipc/gen/DriveProbe.ts';
 import type { EditResult } from '#lib/ipc/gen/EditResult.ts';
 import type { EditorCheckFilesArgs } from '#lib/ipc/gen/EditorCheckFilesArgs.ts';
 import type { EmailAccountArgs } from '#lib/ipc/gen/EmailAccountArgs.ts';
+import type { EmailCancelArgs } from '#lib/ipc/gen/EmailCancelArgs.ts';
 import type { EmailMessageArgs } from '#lib/ipc/gen/EmailMessageArgs.ts';
+import type { EmailPartDropArgs } from '#lib/ipc/gen/EmailPartDropArgs.ts';
 import type { EmailPicturesArgs } from '#lib/ipc/gen/EmailPicturesArgs.ts';
 import type { EmailProviderPreset } from '#lib/ipc/gen/EmailProviderPreset.ts';
+import type { EmailSendArgs } from '#lib/ipc/gen/EmailSendArgs.ts';
 import type { FixTake } from '#lib/ipc/gen/FixTake.ts';
 import type { FolderOpenArgs } from '#lib/ipc/gen/FolderOpenArgs.ts';
 import type { FsDownloadUrlArgs } from '#lib/ipc/gen/FsDownloadUrlArgs.ts';
@@ -157,6 +164,11 @@ import type { FsWriteTextAbsoluteArgs } from '#lib/ipc/gen/FsWriteTextAbsoluteAr
 import type { GenerationSpend } from '#lib/ipc/gen/GenerationSpend.ts';
 import type { GenerationSpendAdoptArgs } from '#lib/ipc/gen/GenerationSpendAdoptArgs.ts';
 import type { GenerationSpendRecordArgs } from '#lib/ipc/gen/GenerationSpendRecordArgs.ts';
+import type { GitCreateBranchArgs } from '#lib/ipc/gen/GitCreateBranchArgs.ts';
+import type { GitFolderArgs } from '#lib/ipc/gen/GitFolderArgs.ts';
+import type { GitStatus } from '#lib/ipc/gen/GitStatus.ts';
+import type { GitSwitchArgs } from '#lib/ipc/gen/GitSwitchArgs.ts';
+import type { GitWorktreeArgs } from '#lib/ipc/gen/GitWorktreeArgs.ts';
 import type { GpuFallbackState } from '#lib/ipc/gen/GpuFallbackState.ts';
 import type { HardwareInfo } from '#lib/ipc/gen/HardwareInfo.ts';
 import type { Heard } from '#lib/ipc/gen/Heard.ts';
@@ -186,6 +198,8 @@ import type { InferenceStreamStartArgs } from '#lib/ipc/gen/InferenceStreamStart
 import type { JobsCancelRunArgs } from '#lib/ipc/gen/JobsCancelRunArgs.ts';
 import type { JobsRunNowArgs } from '#lib/ipc/gen/JobsRunNowArgs.ts';
 import type { Light } from '#lib/ipc/gen/Light.ts';
+import type { McpCallOutcome } from '#lib/ipc/gen/McpCallOutcome.ts';
+import type { McpCallToolArgs } from '#lib/ipc/gen/McpCallToolArgs.ts';
 import type { McpConfigProxyArgs } from '#lib/ipc/gen/McpConfigProxyArgs.ts';
 import type { McpExistingDirsArgs } from '#lib/ipc/gen/McpExistingDirsArgs.ts';
 import type { McpIdArgs } from '#lib/ipc/gen/McpIdArgs.ts';
@@ -237,6 +251,7 @@ import type { RewindReport } from '#lib/ipc/gen/RewindReport.ts';
 import type { S3Probe } from '#lib/ipc/gen/S3Probe.ts';
 import type { SandboxProbe } from '#lib/ipc/gen/SandboxProbe.ts';
 import type { SecretKeyArgs } from '#lib/ipc/gen/SecretKeyArgs.ts';
+import type { SendOutcome } from '#lib/ipc/gen/SendOutcome.ts';
 import type { SettingsGetSectionArgs } from '#lib/ipc/gen/SettingsGetSectionArgs.ts';
 import type { SettingsSectionPayload } from '#lib/ipc/gen/SettingsSectionPayload.ts';
 import type { SettingsSnapshot } from '#lib/ipc/gen/SettingsSnapshot.ts';
@@ -278,6 +293,8 @@ import type { VoiceConversationStartArgs } from '#lib/ipc/gen/VoiceConversationS
 import type { VoiceDeviceArgs } from '#lib/ipc/gen/VoiceDeviceArgs.ts';
 import type { VoiceListenHoldArgs } from '#lib/ipc/gen/VoiceListenHoldArgs.ts';
 import type { VoiceListenStartArgs } from '#lib/ipc/gen/VoiceListenStartArgs.ts';
+import type { WeatherFetchArgs } from '#lib/ipc/gen/WeatherFetchArgs.ts';
+import type { WorktreeRemoval } from '#lib/ipc/gen/WorktreeRemoval.ts';
 
 export const rpc = {
 	app_toolchest_probe(args: AppToolchestProbeArgs): Promise<AppToolchestProbe> {
@@ -486,6 +503,21 @@ export const rpc = {
 	code_checkpoint_rewind(args: CodeCheckpointRewindArgs): Promise<RewindReport> {
 		return callRpc<RewindReport>(IPC.code_checkpoint_rewind, { ...args });
 	},
+	code_git_branches(args: GitFolderArgs): Promise<Array<string>> {
+		return callRpc<Array<string>>(IPC.code_git_branches, { ...args });
+	},
+	code_git_create_branch(args: GitCreateBranchArgs): Promise<void> {
+		return callRpc<void>(IPC.code_git_create_branch, { ...args });
+	},
+	code_git_status(args: GitFolderArgs): Promise<GitStatus | null> {
+		return callRpc<GitStatus | null>(IPC.code_git_status, { ...args });
+	},
+	code_git_switch(args: GitSwitchArgs): Promise<void> {
+		return callRpc<void>(IPC.code_git_switch, { ...args });
+	},
+	code_git_worktree_remove(args: GitWorktreeArgs): Promise<WorktreeRemoval> {
+		return callRpc<WorktreeRemoval>(IPC.code_git_worktree_remove, { ...args });
+	},
 	code_notice_follow(args: CodeNoticeFollowArgs): Promise<void> {
 		return callRpc<void>(IPC.code_notice_follow, { ...args });
 	},
@@ -594,8 +626,14 @@ export const rpc = {
 	core_run_python(args: CoreRunPythonArgs): Promise<PythonExecutionResult> {
 		return callRpc<PythonExecutionResult>(IPC.core_run_python, { ...args });
 	},
+	dav_contact_addresses(args: DavAccountsArgs): Promise<ContactAddresses> {
+		return callRpc<ContactAddresses>(IPC.dav_contact_addresses, { ...args });
+	},
 	dav_discover_collections(args: DavAccountArgs): Promise<DavCollections> {
 		return callRpc<DavCollections>(IPC.dav_discover_collections, { ...args });
+	},
+	dav_list_events(args: DavListEventsArgs): Promise<CalendarQueryResult> {
+		return callRpc<CalendarQueryResult>(IPC.dav_list_events, { ...args });
 	},
 	db_clear_all_conversations(): Promise<void> {
 		return callRpc<void>(IPC.db_clear_all_conversations);
@@ -681,6 +719,9 @@ export const rpc = {
 	editor_check_files(args: EditorCheckFilesArgs): Promise<Array<string | null>> {
 		return callRpc<Array<string | null>>(IPC.editor_check_files, { ...args });
 	},
+	email_cancel(args: EmailCancelArgs): Promise<void> {
+		return callRpc<void>(IPC.email_cancel, { ...args });
+	},
 	email_forget_session(args: AccountIdArgs): Promise<void> {
 		return callRpc<void>(IPC.email_forget_session, { ...args });
 	},
@@ -690,14 +731,23 @@ export const rpc = {
 	email_mark_read(args: EmailMessageArgs): Promise<void> {
 		return callRpc<void>(IPC.email_mark_read, { ...args });
 	},
+	email_part_drop(args: EmailPartDropArgs): Promise<void> {
+		return callRpc<void>(IPC.email_part_drop, { ...args });
+	},
 	email_pictures(args: EmailPicturesArgs): Promise<{ [key in string]: string }> {
 		return callRpc<{ [key in string]: string }>(IPC.email_pictures, { ...args });
+	},
+	email_send(args: EmailSendArgs): Promise<SendOutcome> {
+		return callRpc<SendOutcome>(IPC.email_send, { ...args });
 	},
 	email_test_connection(args: EmailAccountArgs): Promise<void> {
 		return callRpc<void>(IPC.email_test_connection, { ...args });
 	},
 	email_test_smtp(args: EmailAccountArgs): Promise<void> {
 		return callRpc<void>(IPC.email_test_smtp, { ...args });
+	},
+	email_trash(args: EmailMessageArgs): Promise<void> {
+		return callRpc<void>(IPC.email_trash, { ...args });
 	},
 	folder_open(args: FolderOpenArgs): Promise<void> {
 		return callRpc<void>(IPC.folder_open, { ...args });
@@ -862,6 +912,9 @@ export const rpc = {
 	},
 	list_models(): Promise<Array<ModelInfo>> {
 		return callRpc<Array<ModelInfo>>(IPC.list_models);
+	},
+	mcp_call_tool(args: McpCallToolArgs): Promise<McpCallOutcome> {
+		return callRpc<McpCallOutcome>(IPC.mcp_call_tool, { ...args });
 	},
 	mcp_calls_in_flight(args: McpServerIdArgs): Promise<number> {
 		return callRpc<number>(IPC.mcp_calls_in_flight, { ...args });
@@ -1126,6 +1179,9 @@ export const rpc = {
 	},
 	voice_turn_model_path(): Promise<string | null> {
 		return callRpc<string | null>(IPC.voice_turn_model_path);
+	},
+	weather_fetch(args: WeatherFetchArgs): Promise<string> {
+		return callRpc<string>(IPC.weather_fetch, { ...args });
 	},
 	whisper_video_clear_logs(): Promise<void> {
 		return callRpc<void>(IPC.whisper_video_clear_logs);

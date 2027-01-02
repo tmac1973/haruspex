@@ -11,6 +11,7 @@
 	import { invoke } from '@tauri-apps/api/core';
 	import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 	import type { PrintDoc } from '#lib/ipc/gen/PrintDoc.ts';
+	import '#lib/share/paper.css';
 	import { sanitizeHtml } from '#lib/sanitize.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
@@ -107,73 +108,6 @@
 		color: var(--text-secondary);
 	}
 
-	/* Paper is white whatever the app's theme. */
-	.paper {
-		max-width: 760px;
-		margin: 16px auto;
-		padding: 32px 40px;
-		background: #fff;
-		color: #1f1c17;
-		font-family: system-ui, sans-serif;
-		line-height: 1.5;
-		box-shadow: 0 1px 4px rgb(0 0 0 / 0.15);
-	}
-
-	.paper :global(a) {
-		color: #1f4f8a;
-	}
-
-	.paper :global(img) {
-		max-width: 100%;
-		break-inside: avoid;
-	}
-
-	.paper :global(table) {
-		border-collapse: collapse;
-		margin: 1rem 0;
-	}
-
-	.paper :global(th),
-	.paper :global(td) {
-		border: 1px solid #bbb;
-		padding: 4px 10px;
-		text-align: left;
-	}
-
-	.paper :global(th) {
-		background: #f4f1ea;
-	}
-
-	.paper :global(pre) {
-		background: #f6f6f6;
-		color: #1f1c17;
-		padding: 0.75rem;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-
-	.paper :global(.code-header) {
-		font-size: 0.75rem;
-		color: #666;
-	}
-
-	.paper :global(.turn) {
-		margin-top: 1.5rem;
-	}
-
-	.paper :global(.turn h2) {
-		font-size: 0.8rem;
-		text-transform: uppercase;
-		letter-spacing: 0.05em;
-		color: #666;
-		margin: 0 0 0.25rem;
-	}
-
-	.paper :global(.turn[data-role='user']) {
-		border-left: 3px solid #ccc;
-		padding-left: 12px;
-	}
-
 	@media print {
 		.toolbar {
 			display: none;
@@ -181,13 +115,6 @@
 
 		.print-window {
 			background: #fff;
-		}
-
-		.paper {
-			max-width: none;
-			margin: 0;
-			padding: 0;
-			box-shadow: none;
 		}
 	}
 </style>

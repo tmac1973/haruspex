@@ -4,7 +4,7 @@
  * Rust keeps the list a few minutes (`dav/contact_book.rs`), so asking again
  * is cheap.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { ContactAddress } from '#lib/ipc/gen/ContactAddress.ts';
 import type { ContactAddresses } from '#lib/ipc/gen/ContactAddresses.ts';
 import { enabledDavAccounts, getSettings } from '#lib/stores/settings.ts';
@@ -16,7 +16,7 @@ export type { ContactAddress };
 export async function loadContactAddresses(): Promise<ContactAddresses> {
 	const accounts = enabledDavAccounts().filter((a) => a.kind !== 'ics');
 	if (accounts.length === 0) return { addresses: [], problems: [] };
-	return invoke<ContactAddresses>('dav_contact_addresses', {
+	return rpc.dav_contact_addresses({
 		accounts,
 		proxy: getSettings().proxy
 	});

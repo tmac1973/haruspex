@@ -6,7 +6,7 @@
  * Every wrapper rejects when the command fails, with git's own message where
  * there is one; a caller that only wants a best-effort read catches.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { GitStatus } from '#lib/ipc/gen/GitStatus.ts';
 import type { WorktreeRemoval } from '#lib/ipc/gen/WorktreeRemoval.ts';
 
@@ -17,12 +17,12 @@ export async function gitStatus(
 	folder: string,
 	wslDistro: string | null = null
 ): Promise<GitStatus | null> {
-	return (await invoke<GitStatus | null>('code_git_status', { folder, wslDistro })) ?? null;
+	return (await rpc.code_git_status({ folder, wslDistro })) ?? null;
 }
 
 /** The local branches. Rejects when git fails. */
 export function gitBranches(folder: string, wslDistro: string | null = null): Promise<string[]> {
-	return invoke<string[]>('code_git_branches', { folder, wslDistro });
+	return rpc.code_git_branches({ folder, wslDistro });
 }
 
 /** Check out `branch`. Rejects with git's own message when it refuses. */
@@ -31,7 +31,7 @@ export function gitSwitch(
 	branch: string,
 	wslDistro: string | null = null
 ): Promise<void> {
-	return invoke<void>('code_git_switch', { folder, branch, wslDistro });
+	return rpc.code_git_switch({ folder, branch, wslDistro });
 }
 
 /**
@@ -44,7 +44,7 @@ export function gitCreateBranch(
 	from?: string,
 	wslDistro: string | null = null
 ): Promise<void> {
-	return invoke<void>('code_git_create_branch', {
+	return rpc.code_git_create_branch({
 		folder,
 		branch,
 		from: from ?? null,
@@ -57,7 +57,7 @@ export function removeWorktree(
 	path: string,
 	wslDistro: string | null = null
 ): Promise<WorktreeRemoval> {
-	return invoke<WorktreeRemoval>('code_git_worktree_remove', { path, wslDistro });
+	return rpc.code_git_worktree_remove({ path, wslDistro });
 }
 
 /** The branch, or the short hash on a detached HEAD. */

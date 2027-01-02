@@ -8,7 +8,7 @@
 	 * `/fix-speech apply <list>` in the folder's conversation.
 	 */
 	import { onMount, tick } from 'svelte';
-	import { invoke } from '@tauri-apps/api/core';
+	import { callRpc } from '#lib/ipc/transport.ts';
 	import { TranscriptModel, type TranscriptIO } from '#lib/video/transcriptModel.svelte.ts';
 	import { editAt, type Edit } from '#lib/video/edits.ts';
 	import { sendToChat } from '#lib/editor/chatBridge.ts';
@@ -41,7 +41,7 @@
 
 	onMount(() => {
 		void model.load();
-		void invoke<SavedVoice[]>('voices_list')
+		void callRpc<SavedVoice[]>('voices_list')
 			.then((v) => (voices = v))
 			.catch(() => {});
 	});

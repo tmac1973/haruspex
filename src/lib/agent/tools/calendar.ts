@@ -15,6 +15,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { CalendarQueryResult } from '#lib/ipc/gen/CalendarQueryResult.ts';
 import type { CalendarEvent } from '#lib/ipc/gen/CalendarEvent.ts';
 import type { DavAccount } from '#lib/ipc/gen/DavAccount.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { enabledDavAccounts, getSettings } from '#lib/stores/settings.ts';
 import { registerTool } from '#lib/agent/tools/registry.ts';
 import { toolResult, toolError } from '#lib/agent/tools/types.ts';
@@ -134,11 +135,11 @@ registerTool({
 			);
 		}
 		try {
-			const result = await invoke<CalendarQueryResult>('dav_list_events', {
+			const result = await rpc.dav_list_events({
 				accounts,
-				start: args.start ?? null,
-				end: args.end ?? null,
-				calendar: args.calendar ?? null,
+				start: (args.start as string | undefined) ?? null,
+				end: (args.end as string | undefined) ?? null,
+				calendar: (args.calendar as string | undefined) ?? null,
 				timeZone: localZone(),
 				proxy: getSettings().proxy
 			});

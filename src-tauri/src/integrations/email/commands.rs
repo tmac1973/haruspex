@@ -13,57 +13,24 @@
 //! other integrations (`fs_*`, `proxy_*`).
 
 use super::auth::EmailAccount;
-use super::imap_client::{self, ListFilters};
-use super::parser::{EmailListing, MailFolder, NormalizedMessage};
-use super::provider::{saves_sent_copy, EmailProviderPreset, PRESETS};
+use super::imap_client;
+use super::parser::{EmailListing, NormalizedMessage};
+use super::provider::{EmailProviderPreset, PRESETS};
 use super::reader::ReaderMessage;
 use super::request_reply::{self, ReplyInput};
 use super::requests::{self, MoveOutcome, RequestCandidate, RequestFolder};
 use super::smtp_client::{self, OutgoingMessage, ReplyContext};
 use super::sub_agent::{self, SummarizerInput};
 use super::watch::{EmailWatch, EmailWatchEntry, EmailWatchStatus};
-use crate::sync_util::LockExt;
+use haruspex_services::email::commands::{self, cancellable, ListArgs, SendOutcome};
 pub use haruspex_services::email::service::ImapEmailService;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::future::Future;
-use std::sync::{Mutex, OnceLock};
-use tokio::task::AbortHandle;
-
-fn running() -> &'static Mutex<HashMap<String, AbortHandle>> {
-    static RUNNING: OnceLock<Mutex<HashMap<String, AbortHandle>>> = OnceLock::new();
-    RUNNING.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Run a call as a task registered under `call_id`, so [`email_cancel`] can
-/// stop it. The IMAP session it holds is dropped with it, never kept: see
-/// `imap_client`'s checkout.
-async fn cancellable<T: Send + 'static>(
-    call_id: Option<String>,
-    work: impl Future<Output = Result<T, String>> + Send + 'static,
-) -> Result<T, String> {
-    let task = tokio::spawn(work);
-    let lock = || running().lock_or_recover();
-    if let Some(id) = &call_id {
-        lock().insert(id.clone(), task.abort_handle());
-    }
-    let out = task.await;
-    if let Some(id) = &call_id {
-        lock().remove(id);
-    }
-    match out {
-        Ok(r) => r,
-        Err(e) if e.is_cancelled() => Err("Cancelled".to_string()),
-        Err(e) => Err(format!("The email call failed: {e}")),
-    }
-}
 
 /// Stop a call. An unknown id has already finished.
 #[tauri::command]
 pub fn email_cancel(call_id: String) {
-    if let Some(h) = running().lock_or_recover().remove(&call_id) {
-        h.abort();
-    }
+    commands::cancel(&call_id);
 }
 
 /// Log the account in afresh next time: it was edited in Settings.
@@ -114,12 +81,7 @@ pub async fn email_test_connection(account: EmailAccount) -> Result<(), String> 
     imap_client::test_connection(&account).await
 }
 
-/// Fetch a list of recent messages matching the supplied filters.
-/// Returns an array of `EmailListing` (metadata only — no bodies).
-/// `unseen_only` keeps unread mail alone (Home's Important emails card).
-/// `folder` is `inbox` (the default), `sent`, `drafts`, `trash`, `junk` or
-/// `archive`. `before`, a listed message's handle, lists what is older than
-/// it (Home's Inbox, for Show more).
+/// Messages matching the supplied filters (`ListArgs`), without their bodies.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn email_list_recent(
@@ -135,29 +97,18 @@ pub async fn email_list_recent(
     before: Option<String>,
     call_id: Option<String>,
 ) -> Result<Vec<EmailListing>, String> {
-    let folder = match folder.as_deref().map(str::trim) {
-        None | Some("") => MailFolder::Inbox,
-        Some(name) => MailFolder::parse(name).ok_or_else(|| {
-            format!("Unknown folder {name:?}: use inbox, sent, drafts, trash, junk or archive")
-        })?,
-    };
-    let filters = ListFilters {
+    let wanted = ListArgs {
         hours,
         since_date,
         from,
         subject_contains,
-        // Enough headroom for a typical inbox-day, most of it noise the
-        // model skips; it is told to summarise only 3–5.
-        max_results: max_results.unwrap_or(imap_client::DEFAULT_MAX_RESULTS),
+        max_results,
+        unseen_only,
         to,
-        unseen_only: unseen_only.unwrap_or(false),
         folder,
         before,
     };
-    cancellable(call_id, async move {
-        imap_client::list_recent(&account, &filters).await
-    })
-    .await
+    cancellable(call_id, commands::list_recent(account, wanted)).await
 }
 
 /// Return the full normalized message for one UID. Backs the
@@ -314,42 +265,14 @@ pub async fn email_test_smtp(account: EmailAccount) -> Result<(), String> {
     smtp_client::test_smtp(&account).await
 }
 
-/// What a send did.
-#[derive(Serialize, ts_rs::TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct SendOutcome {
-    /// The new message's Message-ID, without angle brackets.
-    pub message_id: String,
-    /// Why no copy was saved to Sent, when one could not be. The message
-    /// itself was sent.
-    #[ts(optional)]
-    pub sent_copy_error: Option<String>,
-}
-
-/// Send a message the user approved in the review dialog, then file a copy
-/// in Sent unless the provider does that itself. Only the dialog's Send
-/// button invokes this.
+/// Send a message the user approved in the review dialog. Only the dialog's
+/// Send button invokes this.
 #[tauri::command]
 pub async fn email_send(
     account: EmailAccount,
     message: OutgoingMessage,
 ) -> Result<SendOutcome, String> {
-    let sent = smtp_client::send_message(&account, &message).await?;
-    // Sent: its files are done with. A failed send keeps them for a retry.
-    super::parts::forget(&message.parts);
-    let sent_copy_error = if saves_sent_copy(account.provider) {
-        None
-    } else {
-        imap_client::append_sent(&account, &sent.raw)
-            .await
-            .err()
-            .map(|e| format!("Sent, but could not save a copy to Sent: {e}"))
-    };
-    Ok(SendOutcome {
-        message_id: sent.message_id,
-        sent_copy_error,
-    })
+    commands::send(&account, &message).await
 }
 
 /// The reply to a listed message: recipients, subject, threading headers
@@ -360,75 +283,12 @@ pub async fn email_reply_context(
     message_id: String,
     call_id: Option<String>,
 ) -> Result<ReplyContext, String> {
-    let own = account.email_address.clone();
-    let msg = cancellable(call_id, async move {
-        imap_client::fetch_full(&account, &message_id).await
-    })
-    .await?;
-    Ok(smtp_client::reply_context(&msg, &own))
+    cancellable(call_id, commands::reply_context(account, message_id)).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
-
-    fn is_registered(id: &str) -> bool {
-        running().lock().unwrap().contains_key(id)
-    }
-
-    #[tokio::test]
-    async fn a_finished_call_returns_its_result_and_unregisters() {
-        let id = "email-test-finished".to_string();
-        let out = cancellable(Some(id.clone()), async { Ok::<_, String>(7) }).await;
-        assert_eq!(out, Ok(7));
-        assert!(!is_registered(&id));
-    }
-
-    #[tokio::test]
-    async fn a_failed_call_keeps_its_own_error() {
-        let out = cancellable(None, async { Err::<(), _>("login refused".to_string()) }).await;
-        assert_eq!(out, Err("login refused".to_string()));
-    }
-
-    #[tokio::test]
-    async fn email_cancel_stops_a_running_call_and_reports_cancelled() {
-        let id = "email-test-cancel".to_string();
-        let call = tokio::spawn(cancellable(Some(id.clone()), async {
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            Ok::<_, String>(())
-        }));
-        // Wait for the call to register itself before cancelling it.
-        for _ in 0..200 {
-            if is_registered(&id) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        assert!(is_registered(&id));
-        email_cancel(id.clone());
-        let out = tokio::time::timeout(Duration::from_secs(5), call)
-            .await
-            .expect("the call stopped")
-            .unwrap();
-        assert_eq!(out, Err("Cancelled".to_string()));
-        assert!(!is_registered(&id));
-    }
-
-    #[test]
-    fn cancelling_an_unknown_call_is_a_no_op() {
-        email_cancel("email-test-never-started".to_string());
-        assert!(!is_registered("email-test-never-started"));
-    }
-
-    #[tokio::test]
-    async fn a_panicking_call_becomes_an_error_and_unregisters() {
-        let id = "email-test-panic".to_string();
-        let out: Result<(), String> =
-            cancellable(Some(id.clone()), async { panic!("parser blew up") }).await;
-        assert!(out.unwrap_err().starts_with("The email call failed"));
-        assert!(!is_registered(&id));
-    }
 
     #[test]
     fn summarizer_input_json_uses_camel_case_field_names() {

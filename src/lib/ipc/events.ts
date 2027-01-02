@@ -1,6 +1,7 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { SequencedEvent } from '#lib/ipc/gen/SequencedEvent.ts';
+import { PAGE_ID } from '#lib/ipc/pageId.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 
 export type CoreEventHandler = (envelope: SequencedEvent) => void;
@@ -33,7 +34,7 @@ export async function subscribeCoreEvents(
 		return unlisten;
 	}
 
-	const source = new EventSource('/api/v1/events', { withCredentials: true });
+	const source = new EventSource(`/api/v1/events?page=${PAGE_ID}`, { withCredentials: true });
 	source.addEventListener('core-event', (ev: MessageEvent<string>) => {
 		try {
 			const parsed = JSON.parse(ev.data) as SequencedEvent;
