@@ -252,6 +252,7 @@ mod tests {
                 vec![]
             },
             dir: model_dir(id),
+            ..ModelEntry::default()
         };
         ModelSpec {
             style: String::new(),

@@ -185,14 +185,26 @@ no character got a passing Walk.
 - Tests: the existing verdict tests unchanged, new ones on a small rigged figure,
   and a live one that judged phase 1's elf with its five clips in 23 s.
 
-### Phase 4 — Spec and setting
+### Phase 4 — Spec and setting (done)
 
-- The three optional fields in `specs/models.rs`, `spec.rs`, `validate.rs`,
-  `write.rs`, both submit tools, and the TypeScript types.
-- Config `models_from` (`code`, `characters`, `all`), default `code`.
-- The spec prompt explains the choice only when the setting isn't `code`, and
-  asks for held items as their own entries.
-- Not in the editor yet.
+- `made_from`, `body` and `held_by` in the spec: read, checked, written and
+  submitted, in Rust and in the window's copy. All three are left out when they
+  say nothing, so a spec of code-made models is the same file as before.
+- Config `models_from` (`code`, `characters`, `all`), default `code`. It steers
+  only the spec the job writes itself. A spec someone wrote decides for itself.
+- One rule in `model_generation/route.rs`. `characters`: every human-like entry is
+  made from a picture, whatever was submitted. `all`: everything is, except what
+  was submitted as `code` and what moves without being human-like. It also clears
+  the parts and adds the `Idle`. For a spec someone wrote, the `Idle` is added for
+  the run and the file stays as it is.
+- The job's tool knows no ids, so its `held_by` names the holder by title and the
+  runner puts the id in. The planning tool names the id.
+- The spec prompt and both tools mention none of this while the setting is `code`.
+  Guided planning still passes `code` (phase 9).
+- Not in the editor yet; the window carries the setting untouched.
+- Until phase 5, a run whose spec has a picture entry stops with an error that
+  names it (`route::not_ready`), so it is never quietly built as code. Phase 5
+  removes that.
 
 ### Phase 5 — Create from a picture
 

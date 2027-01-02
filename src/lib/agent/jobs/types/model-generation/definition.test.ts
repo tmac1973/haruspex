@@ -72,6 +72,15 @@ describe('editor round trip', () => {
 		expect(back.chain_animate_model).toBeNull();
 	});
 
+	it('carries what to make from pictures, and leaves the default out', () => {
+		const saved = modelGenerationJobType.configToJson(state({ models_from: 'characters' }))!;
+		expect(JSON.parse(saved).models_from).toBe('characters');
+		expect(modelGenerationJobType.configFromJob(saved).models_from).toBe('characters');
+		expect(JSON.parse(modelGenerationJobType.configToJson(state())!)).not.toHaveProperty(
+			'models_from'
+		);
+	});
+
 	it('stores a blank spec path as unset, so the run uses the default', () => {
 		const saved = JSON.parse(modelGenerationJobType.configToJson(state())!);
 		expect(saved).not.toHaveProperty('spec_path');

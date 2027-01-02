@@ -3,6 +3,7 @@
 
 use crate::jobs::specs::assets::js_number_string;
 
+use super::route::ModelsFrom;
 use super::spec::{clip_flags, ModelClip, ModelEntry, ModelSpec, MAX_ENTRIES, RIG_PARTS_LINES};
 use super::tools::SUBMIT_MODEL_SPEC_TOOL;
 use super::write::json_string;
@@ -17,11 +18,50 @@ pub use crate::model_rules::{build_module_rules, ANIM_MODULE_RULES, CLIP_MOTION_
 // The spec stage.
 // ---------------------------------------------------------------------------
 
+/// How the spec stage is told which models are made from pictures, after the
+/// rules for one made in code. Nothing when none are.
+fn picture_lines(from: ModelsFrom) -> Vec<String> {
+    let which: &[&str] = match from {
+        ModelsFrom::Code => return Vec::new(),
+        ModelsFrom::Characters => &[
+            "   - body: \"humanoid\" for each character with a head, two arms and two legs",
+            "     that stands upright. Those are made from a picture, in one piece, and get",
+            "     a skeleton of their own: give them clips and no parts. Every other model",
+            "     is built in code.",
+        ],
+        ModelsFrom::All => &[
+            "   - made_from: \"picture\" for most models: a picture is drawn and turned into",
+            "     a model in one piece, with no parts. \"code\" for flat, simple shapes that",
+            "     must fit together exactly (a wall, a floor tile), and for an animal or a",
+            "     machine that moves.",
+            "   - body: \"humanoid\" for each character with a head, two arms and two legs",
+            "     that stands upright. It gets a skeleton of its own: give it clips and no",
+            "     parts.",
+        ],
+    };
+    let held: &[&str] = &[
+        "   - A character's hands are empty. A weapon, a tool or a shield is an entry of",
+        "     its own, with held_by: who holds it and in which hand. Its height_m is its",
+        "     length, standing on end. Do not put it in the character's description.",
+    ];
+    which.iter().chain(held).map(|l| l.to_string()).collect()
+}
+
 /// The spec stage's system prompt: list the models from the user's
-/// description (`modelSpecPrompt`). `textures` is the job's Allow textures.
-pub fn model_spec_prompt(description: &str, spec_path: &str, textures: bool) -> String {
+/// description (`modelSpecPrompt`). `textures` is the job's Allow textures,
+/// and `from` what it makes from pictures.
+pub fn model_spec_prompt(
+    description: &str,
+    spec_path: &str,
+    textures: bool,
+    from: ModelsFrom,
+) -> String {
+    let made = match from {
+        ModelsFrom::Code => "built in code",
+        ModelsFrom::Characters | ModelsFrom::All => "made",
+    };
     let mut lines: Vec<String> = vec![
-        "You are listing the 3D models a project needs, so they can be built in code.".into(),
+        format!("You are listing the 3D models a project needs, so they can be {made}."),
         String::new(),
         format!("What the user asked for: {description}"),
         String::new(),
@@ -45,6 +85,7 @@ pub fn model_spec_prompt(description: &str, spec_path: &str, textures: bool) -> 
         "     name already says so (Fly, Hover, Jump, Run).".into(),
         "   - A static prop (crate, tree, rock) has no parts and no clips.".into(),
     ]);
+    lines.extend(picture_lines(from));
     if textures {
         lines.extend([
             "4. The models can have drawn textures. For each surface that shows a material,".into(),
@@ -430,6 +471,7 @@ mod tests {
             parts: vec!["Wing_L".into()],
             clips,
             dir: "assets/generated/model/imp/".into(),
+            ..ModelEntry::default()
         }
     }
 
@@ -513,7 +555,14 @@ mod tests {
 
     #[test]
     fn the_spec_keeps_the_materials_and_hears_of_textures_only_when_allowed() {
-        let ask = |textures| model_spec_prompt("a stump with real bark", "m.json", textures);
+        let ask = |textures| {
+            model_spec_prompt(
+                "a stump with real bark",
+                "m.json",
+                textures,
+                ModelsFrom::Code,
+            )
+        };
         for prompt in [ask(false), ask(true)] {
             assert!(prompt.contains("Keep every material the user named"));
             // A model copies its example word for word.
@@ -521,6 +570,27 @@ mod tests {
         }
         assert!(ask(true).contains("drawn textures"));
         assert!(!ask(false).contains("texture"));
+    }
+
+    #[test]
+    fn the_spec_hears_of_pictures_only_when_the_job_uses_them() {
+        let ask = |from| model_spec_prompt("an arena", "m.json", false, from);
+        let code = ask(ModelsFrom::Code);
+        for word in ["picture", "humanoid", "held_by"] {
+            assert!(!code.contains(word), "{word}");
+        }
+        assert!(code.starts_with(
+            "You are listing the 3D models a project needs, so they can be built in code.\n"
+        ));
+        let characters = ask(ModelsFrom::Characters);
+        assert!(characters.contains("held_by") && !characters.contains("made_from"));
+        assert!(ask(ModelsFrom::All).contains("made_from"));
+        // The rest is the same prompt.
+        let kept: Vec<&str> = characters
+            .lines()
+            .filter(|l| code.lines().any(|c| c == *l))
+            .collect();
+        assert_eq!(kept, code.lines().skip(1).collect::<Vec<_>>());
     }
 
     #[test]

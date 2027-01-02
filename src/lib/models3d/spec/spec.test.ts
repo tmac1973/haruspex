@@ -106,6 +106,21 @@ describe('parse', () => {
 		expect(s.entries[0].clips.map((c) => c.loop)).toEqual([true, true, true, false, false]);
 	});
 
+	it('reads how a model is made and who holds it, and nothing for an old file', () => {
+		const [ogre, hammer, rock] = ok(
+			JSON.stringify({
+				entries: [
+					{ id: 'ogre', made_from: 'picture', body: 'humanoid' },
+					{ id: 'hammer', held_by: { id: 'ogre', hand: 'right' } },
+					{ id: 'rock', made_from: 'code', body: 'blob', held_by: 'ogre' }
+				]
+			})
+		).entries;
+		expect(ogre).toMatchObject({ made_from: 'picture', body: 'humanoid' });
+		expect(hammer.held_by).toEqual({ id: 'ogre', hand: 'right' });
+		for (const key of ['made_from', 'body', 'held_by']) expect(rock).not.toHaveProperty(key);
+	});
+
 	it('keeps airborne only when the spec sets it, and writes it back', () => {
 		const s = ok(
 			JSON.stringify({
@@ -169,6 +184,33 @@ describe('validate', () => {
 
 	it('wants a part for clips to move', () => {
 		expect(problemsFor({ parts: [] })[0]).toMatch(/no parts/);
+	});
+
+	it('lets a picture-made model move only with a human-like body', () => {
+		const made = (over: Partial<ModelEntry>) =>
+			problemsFor({ made_from: 'picture', parts: [], ...over });
+		expect(made({ body: 'humanoid' })).toEqual([]);
+		expect(made({ clips: [] })).toEqual([]);
+		expect(made({})[0]).toContain('"body": "humanoid"');
+		expect(made({ body: 'humanoid', parts: ['Head'] })).toEqual([
+			'fox: a model made from a picture has no parts to name. Leave parts empty.'
+		]);
+		expect(problemsFor({ made_from: 'clay' })).toEqual([
+			'fox: made_from is "clay"; it must be "code" or "picture".'
+		]);
+	});
+
+	it('wants an item held in a hand of another model', () => {
+		const held = (id: string, hand: string) =>
+			validateModelSpec(
+				spec({
+					entries: [entry({ id: 'axe', parts: [], clips: [], held_by: { id, hand } }), entry()]
+				})
+			);
+		expect(held('fox', 'left')).toEqual([]);
+		expect(held('axe', 'left')).toEqual(['axe: held_by names the model itself.']);
+		expect(held('ogre', 'right')).toEqual(['axe: held_by names "ogre", which is not in the spec.']);
+		expect(held('fox', 'paw')).toEqual(['axe: held_by needs a hand, "left" or "right".']);
 	});
 
 	it('keeps the folder under assets/', () => {

@@ -11,7 +11,11 @@ use serde_json::Value;
 
 use crate::jobs::specs::assets::js_trim;
 
-use super::spec::{is_id, loops_by_name, model_dir, ModelClip, ModelEntry, ModelSpec};
+use super::route::{settle, ModelsFrom};
+use super::spec::{
+    humanoid_of, is_id, loops_by_name, made_from_of, model_dir, HeldBy, ModelClip, ModelEntry,
+    ModelSpec,
+};
 
 /// The objects in a submitted list; anything else in it is dropped.
 pub fn objects(v: Option<&Value>) -> Vec<&Value> {
@@ -88,9 +92,20 @@ pub fn clip_of(c: &Value) -> ModelClip {
     }
 }
 
+/// Who a submitted item is held by. `name` is the id, or for the job's own
+/// tool, which knows no ids, the holder's title.
+fn held_by_of(v: Option<&Value>, name: &str) -> Option<HeldBy> {
+    let h = v.filter(|h| h.is_object())?;
+    Some(HeldBy {
+        id: trimmed(h.get(name)),
+        hand: trimmed(h.get("hand")).to_lowercase(),
+    })
+}
+
 /// One submitted entry under the id the caller chose (`modelEntryOf`).
-/// Whatever is still wrong is left for `validate_model_spec` to name.
-pub fn model_entry_of(e: &Value, id: String) -> ModelEntry {
+/// Its `held_by` names the holder by `holder`, `id` or `title`. Whatever is
+/// still wrong is left for `validate_model_spec` to name.
+pub fn model_entry_of(e: &Value, id: String, holder: &str) -> ModelEntry {
     let parts = match e.get("parts") {
         Some(Value::Array(items)) => items
             .iter()
@@ -103,6 +118,9 @@ pub fn model_entry_of(e: &Value, id: String) -> ModelEntry {
         title: trimmed(e.get("title")),
         description: trimmed(e.get("description")),
         height_m: parsed_or_nan(e.get("height_m")),
+        made_from: made_from_of(e.get("made_from")),
+        humanoid: humanoid_of(e.get("body")),
+        held_by: held_by_of(e.get("held_by"), holder),
         parts,
         clips: objects(e.get("clips")).into_iter().map(clip_of).collect(),
         dir: model_dir(&id),
@@ -124,7 +142,8 @@ pub struct PlanModelDeriveResult {
 /// slugified id is one the plan does not use, and the code that loads the
 /// GLB would disagree with the file. A refused id, or a second entry with the
 /// same id, is reported instead.
-pub fn derive_plan_model_spec(payload: &Value) -> PlanModelDeriveResult {
+/// `from` corrects how each is made.
+pub fn derive_plan_model_spec(payload: &Value, from: ModelsFrom) -> PlanModelDeriveResult {
     let mut rejected = Vec::new();
     let mut seen = HashSet::new();
     let mut entries = Vec::new();
@@ -139,15 +158,14 @@ pub fn derive_plan_model_spec(payload: &Value) -> PlanModelDeriveResult {
             continue;
         }
         seen.insert(id.clone());
-        entries.push(model_entry_of(raw, id));
+        entries.push(model_entry_of(raw, id, "id"));
     }
-    PlanModelDeriveResult {
-        spec: ModelSpec {
-            style: trimmed(payload.get("style")),
-            entries,
-        },
-        rejected,
-    }
+    let mut spec = ModelSpec {
+        style: trimmed(payload.get("style")),
+        entries,
+    };
+    settle(&mut spec, from);
+    PlanModelDeriveResult { spec, rejected }
 }
 
 #[cfg(test)]
@@ -157,9 +175,13 @@ mod tests {
     use super::*;
     use crate::jobs::pipelines::model_generation::validate::validate_model_spec;
 
+    fn derive(payload: &Value) -> PlanModelDeriveResult {
+        derive_plan_model_spec(payload, ModelsFrom::Code)
+    }
+
     #[test]
     fn keeps_the_plans_ids_and_gives_each_its_folder() {
-        let d = derive_plan_model_spec(&json!({
+        let d = derive(&json!({
             "style": " low-poly ",
             "entries": [{
                 "id": "goblin",
@@ -187,7 +209,7 @@ mod tests {
             v["id"] = json!(id);
             v
         };
-        let d = derive_plan_model_spec(&json!({
+        let d = derive(&json!({
             "entries": [with("Big Crate"), with("crate"), with("crate"), e]
         }));
         let ids: Vec<&str> = d.spec.entries.iter().map(|e| e.id.as_str()).collect();
@@ -200,13 +222,13 @@ mod tests {
 
     #[test]
     fn reads_anything_but_a_list_of_entries_as_none() {
-        let d = derive_plan_model_spec(&json!({ "entries": "[{\"id\":\"a\"}]" }));
+        let d = derive(&json!({ "entries": "[{\"id\":\"a\"}]" }));
         assert!(d.spec.entries.is_empty());
     }
 
     #[test]
     fn drops_non_objects_and_blank_parts_and_reads_number_strings() {
-        let d = derive_plan_model_spec(&json!({
+        let d = derive(&json!({
             "style": "s",
             "entries": [1, null, {
                 "id": "rock", "title": "Rock", "height_m": "2",
@@ -239,5 +261,20 @@ mod tests {
         assert!(js_number_of("1.5m").is_nan());
         assert!(js_number_of("Infinity").is_nan());
         assert!(parsed_or_nan(Some(&json!(true))).is_nan());
+    }
+
+    #[test]
+    fn a_plans_item_is_held_by_an_id_the_plan_names() {
+        let d = derive_plan_model_spec(
+            &json!({ "entries": [
+                { "id": "ogre", "height_m": 2.3, "body": "humanoid",
+                  "clips": [{ "name": "Idle", "seconds": 2, "action": "breathes" }] },
+                { "id": "hammer", "height_m": 1.4, "held_by": { "id": "ogre", "hand": "Right" } }
+            ] }),
+            ModelsFrom::Characters,
+        );
+        assert!(validate_model_spec(&d.spec).is_empty());
+        let held = d.spec.entries[1].held_by.as_ref().unwrap();
+        assert_eq!((held.id.as_str(), held.hand.as_str()), ("ogre", "right"));
     }
 }

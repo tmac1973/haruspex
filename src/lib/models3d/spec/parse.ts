@@ -6,7 +6,7 @@
  * wrongly is validation's job.
  */
 
-import type { ModelClip, ModelEntry, ModelSpec } from '#lib/models3d/spec/types.ts';
+import type { HeldBy, ModelClip, ModelEntry, ModelSpec } from '#lib/models3d/spec/types.ts';
 import { LOOPING_CLIP } from '3d_model_checker_core/glb/clipNames';
 import { modelDir } from '#lib/models3d/spec/paths.ts';
 import { numberOrNaN, stringOr } from '#lib/utils/coerce.ts';
@@ -32,15 +32,26 @@ function clip(raw: unknown): ModelClip | null {
 	};
 }
 
+function heldBy(raw: unknown): HeldBy | null {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+	const h = raw as Record<string, unknown>;
+	return { id: stringOr(h.id), hand: stringOr(h.hand) };
+}
+
 function entry(raw: unknown): ModelEntry | null {
 	if (!raw || typeof raw !== 'object') return null;
 	const e = raw as Record<string, unknown>;
 	const id = stringOr(e.id);
+	const madeFrom = stringOr(e.made_from);
+	const held = heldBy(e.held_by);
 	return {
 		id,
 		title: stringOr(e.title),
 		description: stringOr(e.description),
 		height_m: numberOrNaN(e.height_m),
+		...(madeFrom && madeFrom !== 'code' ? { made_from: madeFrom } : {}),
+		...(e.body === 'humanoid' ? { body: 'humanoid' as const } : {}),
+		...(held ? { held_by: held } : {}),
 		parts: strings(e.parts),
 		clips: Array.isArray(e.clips)
 			? e.clips.map(clip).filter((c): c is ModelClip => c !== null)

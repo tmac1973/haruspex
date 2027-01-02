@@ -353,6 +353,7 @@ mod tests {
             parts: vec![],
             clips: vec![],
             dir: "assets/generated/model/crate/".into(),
+            ..ModelEntry::default()
         };
         let files = ModelFiles {
             dir: entry.dir.clone(),

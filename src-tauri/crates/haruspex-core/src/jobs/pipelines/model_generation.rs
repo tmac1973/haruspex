@@ -24,6 +24,7 @@ pub mod io;
 pub mod prompts;
 pub mod report;
 pub mod review;
+pub mod route;
 pub mod spec;
 pub mod stages;
 pub mod state;
@@ -194,7 +195,12 @@ impl Run<'_> {
     /// A spec from the description, in turns that may read the project but
     /// not change it; one retry with the problems quoted (`deriveModelSpec`).
     async fn derive(&self, description: &str, spec_path: &str) -> Result<ModelSpec, String> {
-        let system = model_spec_prompt(description, spec_path, self.cfg.allow_textures);
+        let system = model_spec_prompt(
+            description,
+            spec_path,
+            self.cfg.allow_textures,
+            self.cfg.models_from,
+        );
         let mut problems: Vec<String> = Vec::new();
         for attempt in 0..MAX_DERIVE_ATTEMPTS {
             self.ctx.check_cancelled()?;
@@ -207,7 +213,10 @@ impl Run<'_> {
             let mut turn = TurnSpec::new(&tag, system.clone(), user);
             turn.max_iterations = DERIVE_TURNS;
             turn.tools = TurnTools::Only(PROJECT_READ_TOOLS);
-            turn.extra_tools = vec![recall_result_definition(), submit_model_spec_tool()];
+            turn.extra_tools = vec![
+                recall_result_definition(),
+                submit_model_spec_tool(self.cfg.models_from),
+            ];
             turn.force_final_tool = Some(SUBMIT_MODEL_SPEC_TOOL.into());
             let res = self.turn(turn).await?;
             // The last call wins.
@@ -216,7 +225,7 @@ impl Run<'_> {
                 problems = vec![NOT_SUBMITTED.into()];
                 continue;
             };
-            let candidate = spec_from_submission(args);
+            let candidate = spec_from_submission(args, self.cfg.models_from);
             problems = validate_model_spec(&candidate);
             if problems.is_empty() {
                 return Ok(candidate);
@@ -582,6 +591,10 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
             spec
         }
     };
+
+    if let Some(why) = route::not_ready(&spec) {
+        return Err(why);
+    }
 
     // ── Create ──────────────────────────────────────────────────────────
     start(ctx, CREATE);

@@ -376,7 +376,7 @@ impl Planner<'_> {
                 assets_spec::SUBMIT_PLAN_ASSET_SPEC_TOOL,
             )),
             Toolset::Spec(Spec::Models) => Some((
-                models_spec::submit_plan_model_spec_tool(),
+                models_spec::submit_plan_model_spec_tool(models_spec::ModelsFrom::Code),
                 models_spec::SUBMIT_PLAN_MODEL_SPEC_TOOL,
             )),
             _ => None,

@@ -217,6 +217,7 @@ fn crate_entry() -> ModelEntry {
         parts: Vec::new(),
         clips: Vec::new(),
         dir: model_dir("crate"),
+        ..ModelEntry::default()
     }
 }
 
@@ -235,6 +236,7 @@ fn fox_entry() -> ModelEntry {
             action: "trots forward".into(),
         }],
         dir: model_dir("fox"),
+        ..ModelEntry::default()
     }
 }
 
@@ -469,6 +471,47 @@ async fn a_run_with_no_spec_writes_one_from_the_description() {
         step_output(&run, 4),
         "Nothing chained — this run carried no coding configuration."
     );
+}
+
+/// Characters are marked as made from pictures, and the run stops there: the
+/// steps that make them are not in the job yet.
+#[tokio::test]
+async fn a_job_that_makes_characters_from_pictures_writes_so_in_its_spec() {
+    let submitted = json!({
+        "style": "sculpted",
+        "entries": [
+            { "title": "Ogre", "description": "a fat ogre", "height_m": 2.3, "body": "humanoid",
+              "clips": [{ "name": "Walk", "seconds": 1.2, "action": "walks heavily" }] },
+            { "title": "Hammer", "description": "a war hammer", "height_m": 1.4,
+              "held_by": { "title": "Ogre", "hand": "right" } }
+        ]
+    });
+    let judge = Judge::new(vec![pass(b"glb")]);
+    let (h, _) = harness(
+        vec![call("submit_model_spec", submitted)],
+        Some(judge.clone()),
+    )
+    .await;
+    let ws = h.workspace("ws");
+    let cfg = config(json!({ "description": "An ogre", "models_from": "characters" }));
+    let job_id = make_job(&h.user, "model_generation", Some(&ws), Some(cfg), &[]);
+
+    let run = run_job(&h, job_id).await;
+
+    assert!(h.llm.system_prompt(0).contains("made from a picture"));
+    let written: Value =
+        serde_json::from_str(&std::fs::read_to_string(ws.join(SPEC_PATH)).unwrap()).unwrap();
+    let [ogre, hammer] = [&written["entries"][0], &written["entries"][1]];
+    assert_eq!(ogre["made_from"], "picture");
+    assert_eq!(ogre["body"], "humanoid");
+    assert_eq!(ogre["clips"][0]["name"], "Idle");
+    assert!(hammer.get("made_from").is_none());
+    assert_eq!(hammer["held_by"], json!({ "id": "ogre", "hand": "right" }));
+
+    assert_eq!(run.status, "failed");
+    let error = run.error.unwrap();
+    assert!(error.contains("from pictures yet: ogre."), "{error}");
+    assert!(judge.calls.lock().unwrap().is_empty());
 }
 
 /// A person at the window who answers from a script.

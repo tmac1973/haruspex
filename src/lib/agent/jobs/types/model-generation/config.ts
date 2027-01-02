@@ -12,6 +12,11 @@ import { configRecord } from '#lib/agent/jobs/configRecord.ts';
 /** Whether the run stops after creation for a review. */
 export type ModelRunMode = 'attended' | 'unattended';
 
+/** What the job makes from pictures: nothing, human-like characters, or all it can. */
+export type ModelsFrom = 'code' | 'characters' | 'all';
+
+const MODELS_FROM: readonly ModelsFrom[] = ['code', 'characters', 'all'];
+
 const RUN_MODES: readonly ModelRunMode[] = ['attended', 'unattended'];
 
 /** Model steps per creation or animation turn. */
@@ -39,6 +44,11 @@ export interface ModelGenerationConfig {
 	create_model: ChainModel | null;
 	/** The model that writes the clips. Null = same as this job. */
 	animate_model: ChainModel | null;
+	/**
+	 * Which models the spec this job writes has made from pictures. Anything
+	 * unrecognised reads as `code`. Not in the editor yet.
+	 */
+	models_from: ModelsFrom;
 	/** Offer the creation model the code-drawn texture tool. Off by default. */
 	allow_textures: boolean;
 	/**
@@ -90,6 +100,9 @@ export function parseModelGenerationConfig(json: string | null): ModelGeneration
 			: 'attended',
 		create_model: parseChainModel(raw.create_model),
 		animate_model: parseChainModel(raw.animate_model),
+		models_from: MODELS_FROM.includes(raw.models_from as ModelsFrom)
+			? (raw.models_from as ModelsFrom)
+			: 'code',
 		// Opt-in: only an explicit true turns it on.
 		allow_textures: raw.allow_textures === true,
 		noise_colour: raw.noise_colour === true,
