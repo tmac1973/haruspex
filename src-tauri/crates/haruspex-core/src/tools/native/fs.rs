@@ -372,6 +372,39 @@ impl FsEditTextTool {
     }
 }
 
+/// An edit's path, old text and new text, or an error naming every one that
+/// is missing. `old_text` and `new_text` are still taken, but the schema
+/// doesn't offer them: with two names for each, neither could be required,
+/// and a model sent only the path (#2266).
+fn edit_args(args: &Value) -> Result<(&str, &str, &str), String> {
+    let text = |names: &[&str]| {
+        names
+            .iter()
+            .find_map(|name| args.get(*name).and_then(Value::as_str))
+    };
+    let path = text(&["path"]);
+    let old = text(&["old_str", "old_text"]);
+    let new = text(&["new_str", "new_text"]);
+    if let (Some(path), Some(old), Some(new)) = (path, old, new) {
+        return Ok((path, old, new));
+    }
+    let missing: Vec<&str> = [("'path'", path), ("'old_str'", old), ("'new_str'", new)]
+        .into_iter()
+        .filter_map(|(name, value)| value.is_none().then_some(name))
+        .collect();
+    let plural = if missing.len() > 1 { "s" } else { "" };
+    let delete = if new.is_none() {
+        " To delete old_str, send new_str as an empty string."
+    } else {
+        ""
+    };
+    Err(format!(
+        "Error: missing required argument{plural} {}. Nothing was changed. Send path, old_str and \
+         new_str together in one call.{delete}",
+        missing.join(", ")
+    ))
+}
+
 #[async_trait]
 impl NativeTool for FsEditTextTool {
     fn definition(&self) -> ToolDefinition {
@@ -383,11 +416,9 @@ impl NativeTool for FsEditTextTool {
                 "properties": {
                     "path": { "type": "string", "description": "File path to edit" },
                     "old_str": { "type": "string", "description": "Exact text to replace, with enough around it to be unique" },
-                    "new_str": { "type": "string", "description": "Replacement text" },
-                    "old_text": { "type": "string", "description": "Alias for old_str" },
-                    "new_text": { "type": "string", "description": "Alias for new_str" }
+                    "new_str": { "type": "string", "description": "Replacement text; empty to delete old_str" }
                 },
-                "required": ["path"]
+                "required": ["path", "old_str", "new_str"]
             }),
         )
     }
@@ -402,25 +433,9 @@ impl NativeTool for FsEditTextTool {
     }
 
     async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
-        let path_str = match args.get("path").and_then(|v| v.as_str()) {
-            Some(p) => p,
-            None => return ToolOutput::err("Error: missing required argument 'path'"),
-        };
-        let old_text = match args
-            .get("old_str")
-            .or_else(|| args.get("old_text"))
-            .and_then(|v| v.as_str())
-        {
-            Some(s) => s,
-            None => return ToolOutput::err("Error: missing required argument 'old_str'"),
-        };
-        let new_text = match args
-            .get("new_str")
-            .or_else(|| args.get("new_text"))
-            .and_then(|v| v.as_str())
-        {
-            Some(s) => s,
-            None => return ToolOutput::err("Error: missing required argument 'new_str'"),
+        let (path_str, old_text, new_text) = match edit_args(&args) {
+            Ok(found) => found,
+            Err(e) => return ToolOutput::err(e),
         };
         let path = match resolve_path(path_str, ctx.workdir.as_deref()) {
             Ok(p) => p,
@@ -785,6 +800,60 @@ pub(crate) mod tests {
         })
         .await;
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "a = 2\n");
+    }
+
+    #[test]
+    fn an_edit_s_schema_requires_all_it_needs_under_one_name_each() {
+        let parameters = FsEditTextTool::default().definition().function.parameters;
+        assert_eq!(
+            parameters["required"],
+            json!(["path", "old_str", "new_str"])
+        );
+        let mut offered: Vec<&String> = parameters["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect();
+        offered.sort();
+        assert_eq!(offered, ["new_str", "old_str", "path"]);
+    }
+
+    #[tokio::test]
+    async fn an_edit_names_every_missing_argument_and_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "one\ntwo\n").unwrap();
+        let ctx = ctx_for(dir.path());
+        let edit = |args: Value| {
+            let ctx = &ctx;
+            async move { FsEditTextTool::default().execute(args, ctx).await }
+        };
+
+        let only_path = edit(json!({ "path": "a.txt" })).await;
+        assert!(only_path.is_error);
+        assert!(
+            only_path
+                .content
+                .contains("missing required arguments 'old_str', 'new_str'."),
+            "{}",
+            only_path.content
+        );
+
+        let no_new = edit(json!({ "path": "a.txt", "old_str": "two\n" })).await;
+        assert!(no_new.is_error);
+        assert!(
+            no_new
+                .content
+                .contains("missing required argument 'new_str'."),
+            "{}",
+            no_new.content
+        );
+        assert!(no_new.content.contains("empty string"));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\ntwo\n");
+
+        let deleted = edit(json!({ "path": "a.txt", "old_str": "two\n", "new_str": "" })).await;
+        assert!(!deleted.is_error, "{}", deleted.content);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\n");
     }
 
     #[tokio::test]
