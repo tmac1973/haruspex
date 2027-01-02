@@ -4,7 +4,12 @@
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 	import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { writeToPty } from '#lib/shell/ptyWrite.ts';
-	import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
+	import {
+		registerCoreEventListener,
+		registerResyncListener
+	} from '#lib/stores/coreEventBridge.svelte.ts';
+	import { PAGE_ID } from '#lib/ipc/pageId.ts';
+	import { errMessage } from '#lib/utils/error.ts';
 	import { Terminal, type IBufferCell } from '@xterm/xterm';
 	import { FitAddon } from '@xterm/addon-fit';
 	import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -166,17 +171,31 @@
 		return { t, fit };
 	}
 
+	/** A browser's shell ends some time after its page is gone. The window's ends with Haruspex. */
+	const ofPage = () => (isTauriRuntime() ? {} : { page: PAGE_ID });
+
 	async function wirePtyEvents(t: Terminal, id: number) {
 		if (!isTauriRuntime()) {
 			const sid = String(id);
+			let over = false;
+			const exited = () => {
+				if (!over) t.write('\r\n\x1b[33m[shell exited]\x1b[0m\r\n');
+				over = true;
+			};
 			const off = registerCoreEventListener((event) => {
 				if (event.type === 'shellOutput' && event.session_id === sid) {
 					t.write(base64ToBytes(event.base64));
 				} else if (event.type === 'shellExit' && event.session_id === sid) {
-					t.write('\r\n\x1b[33m[shell exited]\x1b[0m\r\n');
+					exited();
 				}
 			});
-			return [off, () => {}] as const;
+			// It may have ended while this page was away, and the event with it.
+			const offResync = registerResyncListener(() => {
+				void callRpc('shell_get_context', { sessionId: id }).catch((e) => {
+					if (errMessage(e).includes('not found')) exited();
+				});
+			});
+			return [off, offResync] as const;
 		}
 		const off1 = await listen<OutputEvent>('shell://output', (event) => {
 			if (event.payload.session_id !== id) return;
@@ -436,7 +455,8 @@
 			shellOverride,
 			selection,
 			cwd,
-			memoryLimitPercent: commandMemoryLimitPercent()
+			memoryLimitPercent: commandMemoryLimitPercent(),
+			...ofPage()
 		});
 		await attachSession(term, fit, spawn.sessionId, spawn.context);
 	}
@@ -471,7 +491,8 @@
 				shellOverride,
 				selection,
 				cwd,
-				memoryLimitPercent: commandMemoryLimitPercent()
+				memoryLimitPercent: commandMemoryLimitPercent(),
+				...ofPage()
 			});
 
 			if (cancelled) {

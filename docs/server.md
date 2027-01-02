@@ -1081,7 +1081,11 @@ A terminal is its user's alone: nobody else can type into it, read it or
 close it, admins included. So is a Shell turn: a tab with no terminal
 names its session after the tab, so two users' tabs can share a name, but
 each one's turn is kept under its user and only they steer or stop it. A
-page that closes or reloads ends its terminals, and the turns in them.
+page that closes or reloads ends its terminals, and the turns in them. One
+that vanishes (its browser crashed, its computer went away) can't, so the
+server ends them once the page has had no event stream for an hour. A
+laptop that sleeps for longer loses its terminals too. A terminal a script
+starts over the API with no `page` stays until it is closed.
 Settings → Remote control → Allow remote shell access still has to be on.
 
 The Shell agent is for admins and for sandboxed users. A sandboxed user's
@@ -1108,7 +1112,12 @@ with Google** under Settings → Integrations is retired, and so is
 `--google-client`: the server still accepts it, so an old config starts, but
 logs that it does nothing. The email and calendar commands a browser calls run with the
 caller's own saved passwords, never another user's, through Settings →
-Network's proxy as stored.
+Network's proxy as stored. Home's cards and the Review email window name an
+account by its id, and the server uses it as it is saved.
+
+**Logs.** Search stats are everyone's to read. The app's, the speech
+servers', ComfyUI's and the crash log cover what everyone did, so only an
+admin reads them, and only an admin clears a log or resets the stats.
 
 ## Move a user to another server
 

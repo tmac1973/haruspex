@@ -3,8 +3,7 @@
  * network proxy in Settings → Network. The place is looked up once, when the
  * card is added; later fetches use its coordinates.
  */
-import { invoke } from '@tauri-apps/api/core';
-import type { FetchedPage } from '#lib/ipc/gen/FetchedPage.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 
 export type Units = 'metric' | 'imperial';
@@ -40,13 +39,9 @@ export interface WeatherResult {
 
 /** Fetch JSON through the network proxy. */
 async function getJson(url: string): Promise<unknown> {
-	const page = await invoke<FetchedPage>('proxy_fetch', {
-		url,
-		caller: 'home-weather',
-		proxy: getSettings().proxy
-	});
+	const text = await rpc.weather_fetch({ url, proxy: getSettings().proxy });
 	try {
-		return JSON.parse(page.text);
+		return JSON.parse(text);
 	} catch {
 		throw new Error('Open-Meteo sent something that is not JSON.');
 	}

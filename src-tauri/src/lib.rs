@@ -1077,6 +1077,7 @@ command_groups! {
         models::voice_turn_model_path,
         models::voice_turn_model_download,
         proxy::proxy_search,
+        proxy::weather_fetch,
         proxy::proxy_fetch,
         proxy::get_search_stats,
         proxy::reset_lifetime_search_stats,

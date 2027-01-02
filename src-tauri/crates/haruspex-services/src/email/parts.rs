@@ -10,6 +10,7 @@
 use crate::sync_util::LockExt;
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -19,8 +20,11 @@ use super::body::{clean_name, FilePart};
 /// 24 MB on the wire, under Gmail's 25 MB.
 pub const MAX_MESSAGE_BYTES: usize = 18 * 1024 * 1024;
 /// The most all staged files may hold at once (several drafts, or ones
-/// never sent nor discarded).
+/// never sent nor discarded), for each owner.
 const MAX_STAGED_BYTES: usize = 3 * MAX_MESSAGE_BYTES;
+/// How long a staged file is kept: a browser page may go without discarding
+/// its draft.
+const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// A staged file an outgoing message uses.
 #[derive(Clone, Debug, Deserialize, ts_rs::TS)]
@@ -39,44 +43,73 @@ pub struct PartRef {
 /// A message's files: inline pictures with their Content-IDs, then attachments.
 pub type Resolved = (Vec<(String, FilePart)>, Vec<FilePart>);
 
+struct Staged {
+    /// The server user it is for; none in the window and on a server with no
+    /// users. Nobody else's message can carry it.
+    owner: Option<String>,
+    at: Instant,
+    part: FilePart,
+}
+
 #[derive(Default)]
 struct Store {
-    next: u64,
-    parts: HashMap<String, FilePart>,
+    parts: HashMap<String, Staged>,
 }
 
 impl Store {
-    fn held(&self) -> usize {
-        self.parts.values().map(|p| p.bytes.len()).sum()
+    fn held(&self, owner: Option<&str>) -> usize {
+        self.parts
+            .values()
+            .filter(|s| s.owner.as_deref() == owner)
+            .map(|s| s.part.bytes.len())
+            .sum()
     }
 
-    fn stage(&mut self, name: &str, mime: &str, bytes: Vec<u8>) -> Result<String, String> {
+    /// Drop what was staged longer than [`KEEP`] before `now`.
+    fn sweep(&mut self, now: Instant) {
+        self.parts
+            .retain(|_, s| now.saturating_duration_since(s.at) < KEEP);
+    }
+
+    fn stage(
+        &mut self,
+        owner: Option<&str>,
+        name: &str,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> Result<String, String> {
         if bytes.len() > MAX_MESSAGE_BYTES {
             return Err(format!(
                 "{name} is over {} MB, more than an email can carry",
                 MAX_MESSAGE_BYTES / 1024 / 1024
             ));
         }
-        if self.held() + bytes.len() > MAX_STAGED_BYTES {
+        let now = Instant::now();
+        self.sweep(now);
+        if self.held(owner) + bytes.len() > MAX_STAGED_BYTES {
             return Err(
                 "Too many files are waiting to be sent. Send or discard a draft first.".into(),
             );
         }
-        self.next += 1;
-        let id = format!("part-{}", self.next);
+        let id = format!("part-{}", uuid::Uuid::new_v4());
         self.parts.insert(
             id.clone(),
-            FilePart {
-                name: clean_name(name),
-                mime: mime.trim().to_string(),
-                bytes,
+            Staged {
+                owner: owner.map(str::to_string),
+                at: now,
+                part: FilePart {
+                    name: clean_name(name),
+                    mime: mime.trim().to_string(),
+                    bytes,
+                },
             },
         );
         Ok(id)
     }
 
-    /// The files `refs` names, split into inline and attached, or why not.
-    fn resolve(&self, refs: &[PartRef]) -> Result<Resolved, String> {
+    /// The files of `owner`'s that `refs` names, split into inline and
+    /// attached, or why not.
+    fn resolve(&self, owner: Option<&str>, refs: &[PartRef]) -> Result<Resolved, String> {
         let mut inline = Vec::new();
         let mut attached = Vec::new();
         let mut total = 0usize;
@@ -84,6 +117,8 @@ impl Store {
             let part = self
                 .parts
                 .get(&r.id)
+                .filter(|s| s.owner.as_deref() == owner)
+                .map(|s| &s.part)
                 .ok_or("A file for this message is no longer here. Add it again.")?;
             total += part.bytes.len();
             match &r.cid {
@@ -100,9 +135,15 @@ impl Store {
         Ok((inline, attached))
     }
 
-    fn drop_ids(&mut self, ids: &[String]) {
+    fn drop_ids(&mut self, owner: Option<&str>, ids: &[String]) {
         for id in ids {
-            self.parts.remove(id);
+            if self
+                .parts
+                .get(id)
+                .is_some_and(|s| s.owner.as_deref() == owner)
+            {
+                self.parts.remove(id);
+            }
         }
     }
 }
@@ -112,31 +153,35 @@ fn store() -> MutexGuard<'static, Store> {
     STORE.get_or_init(Mutex::default).lock_or_recover()
 }
 
-/// The files a message names, split into inline pictures and attachments.
-pub fn resolve(refs: &[PartRef]) -> Result<Resolved, String> {
-    store().resolve(refs)
+/// The files of `owner`'s that a message names, split into inline pictures
+/// and attachments.
+pub fn resolve(owner: Option<&str>, refs: &[PartRef]) -> Result<Resolved, String> {
+    store().resolve(owner, refs)
 }
 
-/// Forget the files a sent message used.
-pub fn forget(refs: &[PartRef]) {
+/// Forget the files a sent message of `owner`'s used.
+pub fn forget(owner: Option<&str>, refs: &[PartRef]) {
     let ids: Vec<String> = refs.iter().map(|r| r.id.clone()).collect();
-    store().drop_ids(&ids);
+    store().drop_ids(owner, &ids);
 }
 
-/// Stage one file: the raw body, its name in `x-name` and its MIME type in
-/// `x-mime` (both URI-encoded). Returns the id `email_send` names it by.
-/// Hold a file for a message being written, named `name` with MIME type
+/// Hold a file for a message `owner` is writing, named `name` with MIME type
 /// `mime`; its id for [`PartRef`].
-pub fn stage(name: &str, mime: &str, bytes: Vec<u8>) -> Result<String, String> {
+pub fn stage(
+    owner: Option<&str>,
+    name: &str,
+    mime: &str,
+    bytes: Vec<u8>,
+) -> Result<String, String> {
     if lettre::message::header::ContentType::parse(mime).is_err() {
         return Err(format!("{mime:?} is not a MIME type"));
     }
-    store().stage(name, mime, bytes)
+    store().stage(owner, name, mime, bytes)
 }
 
-/// Forget staged files: a draft was discarded.
-pub fn drop_ids(ids: &[String]) {
-    store().drop_ids(ids);
+/// Forget staged files of `owner`'s: a draft was discarded.
+pub fn drop_ids(owner: Option<&str>, ids: &[String]) {
+    store().drop_ids(owner, ids);
 }
 
 #[cfg(test)]
@@ -153,20 +198,26 @@ mod tests {
     #[test]
     fn staged_files_come_back_inline_or_attached() {
         let mut s = Store::default();
-        let pic = s.stage("map.png", "image/png", vec![1, 2]).unwrap();
-        let doc = s.stage("../trip.pdf", "application/pdf", vec![3]).unwrap();
-        let (inline, attached) = s.resolve(&[r(&pic, Some("p1")), r(&doc, None)]).unwrap();
+        let pic = s.stage(None, "map.png", "image/png", vec![1, 2]).unwrap();
+        let doc = s
+            .stage(None, "../trip.pdf", "application/pdf", vec![3])
+            .unwrap();
+        let (inline, attached) = s
+            .resolve(None, &[r(&pic, Some("p1")), r(&doc, None)])
+            .unwrap();
         assert_eq!(inline[0].0, "p1");
         assert_eq!(inline[0].1.name, "map.png");
         assert_eq!(attached[0].name, "_trip.pdf");
-        s.drop_ids(std::slice::from_ref(&pic));
-        assert!(s.resolve(&[r(&pic, None)]).is_err());
-        assert!(s.resolve(&[r(&doc, None)]).is_ok());
+        s.drop_ids(None, std::slice::from_ref(&pic));
+        assert!(s.resolve(None, &[r(&pic, None)]).is_err());
+        assert!(s.resolve(None, &[r(&doc, None)]).is_ok());
     }
 
     #[test]
     fn an_unknown_id_is_an_error() {
-        assert!(Store::default().resolve(&[r("part-9", None)]).is_err());
+        assert!(Store::default()
+            .resolve(None, &[r("part-9", None)])
+            .is_err());
     }
 
     #[test]
@@ -174,15 +225,16 @@ mod tests {
         let mut s = Store::default();
         let half = MAX_MESSAGE_BYTES / 2 + 1;
         let a = s
-            .stage("a.bin", "application/octet-stream", vec![0; half])
+            .stage(None, "a.bin", "application/octet-stream", vec![0; half])
             .unwrap();
         let b = s
-            .stage("b.bin", "application/octet-stream", vec![0; half])
+            .stage(None, "b.bin", "application/octet-stream", vec![0; half])
             .unwrap();
-        assert!(s.resolve(&[r(&a, None)]).is_ok());
-        assert!(s.resolve(&[r(&a, None), r(&b, None)]).is_err());
+        assert!(s.resolve(None, &[r(&a, None)]).is_ok());
+        assert!(s.resolve(None, &[r(&a, None), r(&b, None)]).is_err());
         assert!(s
             .stage(
+                None,
                 "c.bin",
                 "application/octet-stream",
                 vec![0; MAX_MESSAGE_BYTES + 1]
@@ -195,6 +247,7 @@ mod tests {
         let mut s = Store::default();
         for _ in 0..3 {
             s.stage(
+                None,
                 "a.bin",
                 "application/octet-stream",
                 vec![0; MAX_MESSAGE_BYTES],
@@ -202,7 +255,42 @@ mod tests {
             .unwrap();
         }
         assert!(s
-            .stage("b.bin", "application/octet-stream", vec![0; 1])
+            .stage(None, "b.bin", "application/octet-stream", vec![0; 1])
             .is_err());
+    }
+
+    /// On a server with users an id someone else learns is no use to them,
+    /// and one person's drafts don't use up another's room.
+    #[test]
+    fn a_staged_file_is_its_owners_alone() {
+        let mut s = Store::default();
+        let id = s
+            .stage(Some("ann"), "a.pdf", "application/pdf", vec![1])
+            .unwrap();
+        for other in [Some("bob"), None] {
+            assert!(s.resolve(other, &[r(&id, None)]).is_err());
+            s.drop_ids(other, std::slice::from_ref(&id));
+        }
+        assert!(s.resolve(Some("ann"), &[r(&id, None)]).is_ok());
+        for _ in 0..3 {
+            let full = vec![0; MAX_MESSAGE_BYTES];
+            s.stage(Some("bob"), "b.bin", "application/octet-stream", full)
+                .unwrap();
+        }
+        assert!(s
+            .stage(Some("bob"), "c.txt", "text/plain", vec![0])
+            .is_err());
+        assert!(s.stage(Some("ann"), "c.txt", "text/plain", vec![0]).is_ok());
+    }
+
+    #[test]
+    fn a_staged_file_goes_after_a_day() {
+        let mut s = Store::default();
+        let id = s.stage(None, "a.txt", "text/plain", vec![1]).unwrap();
+        let now = Instant::now();
+        s.sweep(now + KEEP / 2);
+        assert!(s.resolve(None, &[r(&id, None)]).is_ok());
+        s.sweep(now + KEEP * 2);
+        assert!(s.resolve(None, &[r(&id, None)]).is_err());
     }
 }

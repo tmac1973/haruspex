@@ -725,6 +725,7 @@ export const IPC = {
 	voice_turn_model_download: 'voice_turn_model_download',
 	voice_turn_model_path: 'voice_turn_model_path',
 	voices_list: 'voices_list',
+	weather_fetch: 'weather_fetch',
 	webview_store_load: 'webview_store_load',
 	webview_store_seed: 'webview_store_seed',
 	webview_store_set: 'webview_store_set',

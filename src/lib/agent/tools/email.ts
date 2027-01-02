@@ -1,4 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
+import { callRpc } from '#lib/ipc/transport.ts';
 import type { IpcCommand } from '#lib/ipc/commands.ts';
 import { isAbortError } from '#lib/utils/error.ts';
 import { type ChatMessage } from '#lib/api.ts';
@@ -92,10 +93,10 @@ export async function emailCall<T>(
 	signal?: AbortSignal
 ): Promise<T> {
 	const callId = crypto.randomUUID();
-	const cancel = () => void invoke('email_cancel', { callId }).catch(() => {});
+	const cancel = () => void rpc.email_cancel({ callId }).catch(() => {});
 	signal?.addEventListener('abort', cancel, { once: true });
 	try {
-		return await invoke<T>(command, { ...args, callId });
+		return await callRpc<T>(command, { ...args, callId });
 	} finally {
 		signal?.removeEventListener('abort', cancel);
 	}

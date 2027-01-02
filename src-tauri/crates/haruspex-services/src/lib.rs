@@ -80,6 +80,7 @@ pub mod video;
 pub mod voice;
 pub mod voices;
 pub mod wav;
+pub mod weather;
 #[cfg(target_os = "linux")]
 pub mod webkit_gpu;
 pub mod whisper;

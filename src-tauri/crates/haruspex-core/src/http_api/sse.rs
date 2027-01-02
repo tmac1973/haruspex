@@ -83,6 +83,8 @@ pub struct StreamAccess {
     pub role_now: Box<dyn FnMut() -> Option<Role> + Send>,
     /// Turns true when the server stops, which ends the stream.
     pub stopping: Option<watch::Receiver<bool>>,
+    /// The page that reads it, which is there while it is open.
+    pub page: Option<crate::http_api::PageStream>,
 }
 
 /// Build an SSE stream over `bus` filtered by `role`, emitting an immediate
@@ -291,6 +293,7 @@ mod tests {
             token: None,
             role_now: Box::new(|| None),
             stopping: Some(stopping),
+            page: None,
         };
         let stream = event_stream(bus.clone(), asking, role, None, None, access);
         let body = axum::body::to_bytes(stream.into_response().into_body(), usize::MAX);

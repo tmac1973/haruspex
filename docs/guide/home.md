@@ -61,4 +61,4 @@ The email and news cards make their own job, with a **Home** badge in the Jobs t
 
 Cards keep their order across restarts. A card from a newer Haruspex shows as **Unknown card**.
 
-Remote control's page shows Home too, read-only (see the `remote-control` page).
+Remote control's page shows Home too (see the `remote-control` page).

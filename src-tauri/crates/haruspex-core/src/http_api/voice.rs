@@ -492,6 +492,7 @@ pub(crate) async fn voice(
             token: session_cookie(&headers),
             role_now: Box::new(move || auth.still_allowed(&headers, ip)),
             stopping: state.stopping,
+            page: None,
         },
     };
     upgrade

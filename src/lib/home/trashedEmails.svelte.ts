@@ -5,7 +5,7 @@
  * the delete no longer finds them in INBOX anyway.
  */
 import { SvelteSet } from 'svelte/reactivity';
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { EmailAccount } from '#lib/stores/settings.ts';
 
 const trashed = new SvelteSet<string>();
@@ -20,7 +20,7 @@ export async function trashEmail(
 	itemId: string,
 	messageId: string
 ): Promise<void> {
-	await invoke('email_trash', { account, messageId });
+	await rpc.email_trash({ account, messageId });
 	trashed.add(itemId);
 }
 

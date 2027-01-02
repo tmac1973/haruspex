@@ -75,15 +75,12 @@ describe('weatherLabel', () => {
 
 describe('fetching', () => {
 	it('goes through the network proxy and parses the reply text', async () => {
-		vi.mocked(invoke).mockImplementation(
-			invokeRouter({ proxy_fetch: { text: JSON.stringify(FORECAST), full_length: 1 } })
-		);
+		vi.mocked(invoke).mockImplementation(invokeRouter({ weather_fetch: JSON.stringify(FORECAST) }));
 		const out = await fetchWeather({ place: 'Halifax', lat: 44.65, lon: -63.57, units: 'metric' });
 		expect(out.now.temp).toBe(7.4);
 		expect(invoke).toHaveBeenCalledWith(
-			'proxy_fetch',
+			'weather_fetch',
 			expect.objectContaining({
-				caller: 'home-weather',
 				proxy: { mode: 'manual', url: 'http://proxy:3128' }
 			})
 		);
@@ -92,20 +89,18 @@ describe('fetching', () => {
 	it('names each place with its region and country', async () => {
 		vi.mocked(invoke).mockImplementation(
 			invokeRouter({
-				proxy_fetch: {
-					text: JSON.stringify({
-						results: [
-							{
-								name: 'Halifax',
-								admin1: 'Nova Scotia',
-								country: 'Canada',
-								latitude: 44.6,
-								longitude: -63.5
-							},
-							{ name: 'Halifax', country: 'United Kingdom', latitude: 53.7, longitude: -1.8 }
-						]
-					})
-				}
+				weather_fetch: JSON.stringify({
+					results: [
+						{
+							name: 'Halifax',
+							admin1: 'Nova Scotia',
+							country: 'Canada',
+							latitude: 44.6,
+							longitude: -63.5
+						},
+						{ name: 'Halifax', country: 'United Kingdom', latitude: 53.7, longitude: -1.8 }
+					]
+				})
 			})
 		);
 		expect(await geocode('Halifax')).toEqual([
@@ -115,9 +110,7 @@ describe('fetching', () => {
 	});
 
 	it('says so when the reply is not JSON', async () => {
-		vi.mocked(invoke).mockImplementation(
-			invokeRouter({ proxy_fetch: { text: '<html>blocked</html>' } })
-		);
+		vi.mocked(invoke).mockImplementation(invokeRouter({ weather_fetch: '<html>blocked</html>' }));
 		await expect(geocode('x')).rejects.toThrow(/not JSON/);
 	});
 });

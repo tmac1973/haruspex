@@ -115,7 +115,7 @@ pub fn build_message(
         let refs: Vec<String> = msg.references.iter().map(|r| format!("<{r}>")).collect();
         b = b.references(refs.join(" "));
     }
-    let (inline, attachments) = parts::resolve(&msg.parts)?;
+    let (inline, attachments) = parts::resolve(account.secret_owner.as_deref(), &msg.parts)?;
     body::finish(
         b,
         &Content {

@@ -1931,6 +1931,69 @@ async fn closing_a_terminal_stops_the_turn_in_it() {
     assert!(svc.turn_running(None, "8", &other));
 }
 
+/// Starts terminal 7, and counts the terminals it is told to close.
+#[derive(Default)]
+struct OneTerminal {
+    closed: Arc<std::sync::Mutex<Vec<Value>>>,
+}
+
+impl haruspex_core::http_api::ShellPtyBridge for OneTerminal {
+    fn dispatch(
+        &self,
+        cmd: &str,
+        args: Value,
+        _: &haruspex_core::http_api::TerminalCaller,
+    ) -> Result<Option<Value>, String> {
+        if cmd == "shell_kill" {
+            self.closed.lock().unwrap().push(args);
+        }
+        Ok(Some(json!({ "sessionId": 7 })))
+    }
+}
+
+/// A browser that crashed sends nothing, so its event stream is how the
+/// server knows: once it has been closed for a while, its terminals end.
+#[tokio::test]
+async fn a_page_that_vanished_ends_its_terminals() {
+    use haruspex_core::http_api::{rpc_shell, AuthConfig, HttpApiState, Pages, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(InstanceDb::open(&dir.path().join("shell.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    haruspex_core::settings::put_section_value(
+        &db,
+        haruspex_core::settings::SettingsSection::Remote,
+        &json!({ "ownerApiAllowShell": true }),
+    )
+    .unwrap();
+    let chat = Arc::new(haruspex_core::chat::ChatTurnService::new(core.clone()));
+    let jobs = Arc::new(haruspex_core::jobs::JobRunner::new(core.clone()));
+    let pty = OneTerminal::default();
+    let closed = pty.closed.clone();
+    let mut state =
+        HttpApiState::new(core, chat, jobs, AuthConfig::new()).with_shell_pty(Arc::new(pty));
+    state.pages = Pages::with_grace(Duration::from_millis(200));
+
+    let stream = state.pages.stream(None, "page-1");
+    for args in [json!({ "page": "page-1" }), json!({})] {
+        // The second is a script's, which names no page.
+        let answer = rpc_shell::dispatch(&state, &Role::owner_all(), "shell_spawn", args);
+        assert_eq!(answer.unwrap().status(), 200);
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(closed.lock().unwrap().is_empty(), "the page is there");
+    drop(stream);
+    for _ in 0..250 {
+        if !closed.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(*closed.lock().unwrap(), vec![json!({ "sessionId": 7 })]);
+}
+
 /// Says "check the journal" at a checkpoint.
 struct SteeringDelegate;
 

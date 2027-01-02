@@ -48,6 +48,12 @@ pub async fn proxy_search(
     search(&web, req, fallback_events(app).as_ref()).await
 }
 
+/// Home's Weather card: what Open-Meteo sends for `url`.
+#[tauri::command]
+pub async fn weather_fetch(url: String, proxy: Option<ProxyConfig>) -> Result<String, String> {
+    haruspex_services::weather::fetch(&url, proxy.as_ref()).await
+}
+
 #[tauri::command]
 pub async fn proxy_fetch(
     web: tauri::State<'_, WebHandles>,

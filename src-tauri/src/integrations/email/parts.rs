@@ -13,11 +13,11 @@ pub fn email_part_stage(request: tauri::ipc::Request<'_>) -> Result<String, Stri
     };
     let name = crate::ipc_util::header(&request, "x-name")?;
     let mime = crate::ipc_util::header(&request, "x-mime")?;
-    stage(&name, &mime, bytes.clone())
+    stage(None, &name, &mime, bytes.clone())
 }
 
 /// Forget staged files: a draft was discarded.
 #[tauri::command]
 pub fn email_part_drop(ids: Vec<String>) {
-    drop_ids(&ids);
+    drop_ids(None, &ids);
 }

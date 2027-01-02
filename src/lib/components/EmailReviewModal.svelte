@@ -7,7 +7,7 @@
 	 * Discard, Esc and the close button all discard, with the optional note
 	 * passed back to the model.
 	 */
-	import { invoke } from '@tauri-apps/api/core';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import { tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import Modal from '#lib/components/Modal.svelte';
@@ -26,7 +26,6 @@
 	import { dropParts, MAX_MESSAGE_BYTES, stagePart } from '#lib/email/parts.ts';
 	import { formatBytes } from '#lib/utils/format.ts';
 	import type { OutgoingMessage } from '#lib/ipc/gen/OutgoingMessage.ts';
-	import type { SendOutcome } from '#lib/ipc/gen/SendOutcome.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
 	const pending = $derived(getPendingEmailReview());
@@ -170,7 +169,7 @@
 				inReplyTo: pending.draft.inReplyTo,
 				references: pending.draft.references
 			};
-			const out = await invoke<SendOutcome>('email_send', { account: from, message });
+			const out = await rpc.email_send({ account: from, message });
 			dropStaged();
 			resolveEmailReview({
 				kind: 'sent',

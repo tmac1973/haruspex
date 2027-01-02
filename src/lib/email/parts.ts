@@ -5,6 +5,9 @@
  * did not send is dropped when the dialog closes.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
+import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
+import { stageFile } from '#lib/ipc/upload.ts';
 
 /** The most a message's files may add up to, as Rust counts it. */
 export const MAX_MESSAGE_BYTES = 18 * 1024 * 1024;
@@ -26,7 +29,11 @@ export interface StagedPicture extends StagedFile {
 }
 
 /** Stage one file; resolves to its id. */
-export function stagePart(name: string, mime: string, bytes: Uint8Array): Promise<string> {
+export async function stagePart(name: string, mime: string, bytes: Uint8Array): Promise<string> {
+	if (!isTauriRuntime()) {
+		const upload = await stageFile(new File([new Uint8Array(bytes)], name, { type: mime }));
+		return callRpc<string>('email_part_stage_upload', { upload, name, mime });
+	}
 	return invoke<string>('email_part_stage', bytes, {
 		headers: { 'x-name': encodeURIComponent(name), 'x-mime': encodeURIComponent(mime) }
 	});
@@ -36,7 +43,7 @@ export function stagePart(name: string, mime: string, bytes: Uint8Array): Promis
 export async function dropParts(ids: string[]): Promise<void> {
 	if (ids.length === 0) return;
 	try {
-		await invoke('email_part_drop', { ids });
+		await rpc.email_part_drop({ ids });
 	} catch (e) {
 		console.warn('email: staged files were not dropped', e);
 	}

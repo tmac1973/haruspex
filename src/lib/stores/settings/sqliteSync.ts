@@ -6,6 +6,7 @@
  * SQLite on Tauri startup before routes load, and persists only dirty sections
  * on every `commit()`.
  */
+import { PAGE_ID } from '#lib/ipc/pageId.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
@@ -197,12 +198,6 @@ const KEY_TO_SECTION: Record<string, FrontendSettingsSection> = {
 export function sectionForKey(key: string): FrontendSettingsSection {
 	return KEY_TO_SECTION[key] ?? 'ui';
 }
-
-/**
- * This page, for the event of what it saves: each other page follows the
- * change, this one made it.
- */
-export const PAGE_ID = crypto.randomUUID();
 
 /**
  * Settings changed in this browser that the host doesn't take. They stay as

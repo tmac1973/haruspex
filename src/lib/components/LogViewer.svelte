@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { rpc } from '#lib/ipc/rpc.ts';
+	import { errMessage } from '#lib/utils/error.ts';
 	import { onMount } from 'svelte';
 	import { dismissable } from '#lib/actions/dismissable.ts';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
@@ -86,6 +87,8 @@
 	);
 	let logLines = $state<string[]>([]);
 	let statsData = $state<CombinedStats | null>(null);
+	/** Why the open tab couldn't be read. */
+	let fetchError = $state<string | null>(null);
 	let logContainer: HTMLDivElement | undefined = $state();
 	let pollInterval: ReturnType<typeof setInterval> | null = null;
 	let wasAtBottom = true;
@@ -292,7 +295,9 @@
 		try {
 			if (activeTab === 'stats') {
 				const stats = await rpc.get_search_stats();
-				if (seq === fetchSeq) statsData = stats;
+				if (seq !== fetchSeq) return;
+				statsData = stats;
+				fetchError = null;
 				return;
 			}
 			let lines: string[];
@@ -323,6 +328,7 @@
 			}
 			if (seq !== fetchSeq) return;
 			logLines = lines;
+			fetchError = null;
 			if (wasAtBottom && logContainer) {
 				requestAnimationFrame(() => {
 					if (logContainer) {
@@ -330,8 +336,10 @@
 					}
 				});
 			}
-		} catch {
-			// ignore
+		} catch (e) {
+			if (seq !== fetchSeq) return;
+			fetchError = errMessage(e);
+			logLines = [];
 		}
 	}
 
@@ -876,7 +884,7 @@
 									{@render dailyTable(statsData.daily)}
 								</div>
 							{:else}
-								<div class="log-line log-empty">Loading stats…</div>
+								<div class="log-line log-empty">{fetchError ?? 'Loading stats…'}</div>
 							{/if}
 						{:else if humanReadable && STRUCTURED_TABS.has(activeTab)}
 							{#each filteredLines as line, i (`${activeTab}-${i}`)}
@@ -910,7 +918,8 @@
 								{/if}
 							{:else}
 								<div class="log-line log-empty">
-									{filtersActive ? 'No lines match the filter.' : 'No log output yet.'}
+									{fetchError ??
+										(filtersActive ? 'No lines match the filter.' : 'No log output yet.')}
 								</div>
 							{/each}
 						{:else}
@@ -918,7 +927,8 @@
 								<div class="log-line">{line}</div>
 							{:else}
 								<div class="log-line log-empty">
-									{filtersActive ? 'No lines match the filter.' : 'No log output yet.'}
+									{fetchError ??
+										(filtersActive ? 'No lines match the filter.' : 'No log output yet.')}
 								</div>
 							{/each}
 						{/if}

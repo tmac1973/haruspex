@@ -7,6 +7,7 @@ pub mod guest_routes;
 pub mod guests;
 pub mod host_rpc;
 pub mod media;
+pub mod pages;
 pub mod routes;
 pub mod rpc_code;
 pub mod rpc_dispatch;
@@ -30,6 +31,7 @@ pub use auth::{
 pub use guests::{GuestInfo, GuestRefusal, GuestTrust, Guests, GUEST_TOOLS};
 pub use host_rpc::{FolderArg, HostRpc, HostRpcAccess, HostRpcCaller, HostRpcFuture, NoHostRpc};
 pub use media::{EmptyMediaResolver, MediaResolver};
+pub use pages::{PageStream, Pages};
 pub use routes::{build_router, HttpApiState, PeerTurnRequest};
 pub use rpc_shell::{ShellPtyBridge, TerminalCaller, TerminalKind};
 pub use speech::{NoSpeech, Speech, SpeechFuture};

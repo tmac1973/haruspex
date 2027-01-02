@@ -37,9 +37,9 @@ On a haruspex-server with users, everyone signs in with a name and password (see
 
 The page lists your Code sessions, open ones first. Pick one to follow it, send messages, steer or stop a turn, and answer what it asks: commands, the agent's questions, MCP tools and skills to save. Haruspex asks them too, marked **From Remote control**; the first answer counts. **New session** starts one in a folder on this computer; on Windows, pick This PC or a WSL distro first. With a session open in both, each shows the other's turn and can steer or stop it.
 
-Attach pictures with 📎 or a paste, up to 8 a message. `/name` runs a skill, and `/compact`, `/skills` and `/new` work as in the Code tab (see `code-sessions`). Click a file name to read the file, or the folder in the header to read or download any. A folder comes as a zip without `.git` and what Git ignores; an ignored folder you pick itself comes whole. Click a picture for full size. Pictures, songs and clips made in the background show a card, with Stop.
+Attach pictures with 📎 or a paste, up to 8 a message. `/name` runs a skill, and `/compact`, `/skills` and `/new` work as in the Code tab (see `code-sessions`). Click a file name to read the file, or the folder in the header to read or download any. A folder comes as a zip without `.git` and what Git ignores; an ignored folder you pick itself comes whole. Click a picture for full size. Media made in the background shows a card, with Stop.
 
-On a phone, arrows at the edges open the lists. **Home** shows this computer's Home, read-only (see `home`); tap a session to open it. **Notebooks** reads, searches and edits your notebooks (see `notebooks`).
+On a phone, arrows at the edges open the lists. **Home** shows this computer's Home (see `home`); tap a session to open it. **Notebooks** reads, searches and edits your notebooks (see `notebooks`).
 
 In lean mode (see `lean-mode`) the page shows Chat only.
 
@@ -54,7 +54,7 @@ In lean mode (see `lean-mode`) the page shows Chat only.
 
 ## Remote shell access
 
-In Settings → Remote control, **Allow remote shell access** is off by default. On, a browser gets the **Shell** tab, and remote Code sessions can run commands. A shell ends when its page closes or reloads.
+In Settings → Remote control, **Allow remote shell access** is off by default. On, a browser gets the **Shell** tab, and remote Code sessions can run commands. A shell ends when its page closes or reloads, or an hour after a crash.
 
 ## What it doesn't do
 

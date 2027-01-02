@@ -4,7 +4,7 @@
  * command the calendar tools use, and Google Calendar through the Google
  * Workspace card's Calendar MCP server (`googleCalendar.ts`).
  */
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { CalendarEvent } from '#lib/ipc/gen/CalendarEvent.ts';
 import type { CalendarQueryResult } from '#lib/ipc/gen/CalendarQueryResult.ts';
 import { enabledDavAccounts, getSettings } from '#lib/stores/settings.ts';
@@ -117,7 +117,7 @@ export async function fetchMeetings(
 	const [dav, fromGoogle] = await Promise.all([
 		accounts.length === 0
 			? Promise.resolve<CalendarQueryResult>({ events: [], problems: [] })
-			: invoke<CalendarQueryResult>('dav_list_events', {
+			: rpc.dav_list_events({
 					accounts,
 					start: start.toISOString(),
 					end: end.toISOString(),

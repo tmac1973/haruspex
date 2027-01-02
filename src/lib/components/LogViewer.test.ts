@@ -99,6 +99,15 @@ describe('LogViewer', () => {
 		expect(days).toEqual(['2026-10-08', '2026-10-07']);
 	});
 
+	it('says why a tab could not be read', async () => {
+		vi.mocked(invoke).mockRejectedValue('Unknown RPC command');
+		render(LogViewer, { open: true, onclose: vi.fn() });
+		await fireEvent.click(screen.getByText('Stats'));
+		expect(await screen.findByText('Unknown RPC command')).toBeTruthy();
+		await fireEvent.click(screen.getByText('TTS'));
+		await waitFor(() => expect(screen.getByText('Unknown RPC command')).toBeTruthy());
+	});
+
 	it("copies one chat's debug lines, and one Pretty entry", async () => {
 		beginTurn({ id: 'a', title: 'Trip plan' });
 		logDebug('agent', 'a starts', { step: 1 });

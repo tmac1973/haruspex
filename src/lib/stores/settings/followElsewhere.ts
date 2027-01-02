@@ -15,6 +15,7 @@
  * and remote, and restart it for another model, context size or server option
  * ([`inferenceActions`]).
  */
+import { PAGE_ID } from '#lib/ipc/pageId.ts';
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
@@ -42,7 +43,6 @@ import { SETTINGS_KEY } from '#lib/stores/settings/defaults.ts';
 import {
 	FRONTEND_SECTIONS,
 	mergeServed,
-	PAGE_ID,
 	readLocalSettingsObject,
 	settingsSaved,
 	type FrontendSettingsSection
